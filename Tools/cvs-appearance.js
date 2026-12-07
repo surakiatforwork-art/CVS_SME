@@ -17,7 +17,7 @@
   root.dataset.cvsStyle=style;
   document.querySelectorAll('[data-cvs-style-choice]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.cvsStyleChoice===style)));
   const themeMeta=document.querySelector('meta[name="theme-color"]');
-  if(themeMeta)themeMeta.content=style==='classic'?(root.dataset.cvsTheme==='dark'?'#246a59':'#92dccc'):(root.dataset.cvsTheme==='dark'?'#203c37':'#dcece6');
+  if(themeMeta)themeMeta.content=style==='classic'?(root.dataset.cvsTheme==='dark'?'#246a59':'#92dccc'):style==='native'?(root.dataset.cvsTheme==='dark'?'#245b4f':'#acdcca'):(root.dataset.cvsTheme==='dark'?'#203c37':'#dcece6');
   document.querySelectorAll('[data-cvs-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.cvsMode===mode)));
  }
  function setMode(value){

@@ -1764,6 +1764,18 @@
 
       <div class="set-card">
         <div class="set-h">
+          <strong>ข้อมูลสำหรับคัดลอก</strong>
+          <small>เลือกข้อมูลที่จะคัดลอกจากปุ่มคัดลอกใน Popup ร้านค้าบนแผนที่</small>
+        </div>
+        <div class="store-copy-options" role="group" aria-label="ข้อมูลสำหรับคัดลอก">
+          <label class="set-check"><input id="copyStoreAccount" type="checkbox" checked> แอคเคาท์ (Account)</label>
+          <label class="set-check"><input id="copyStoreNumber" type="checkbox" checked> เลขสาขา</label>
+          <label class="set-check"><input id="copyStoreName" type="checkbox" checked> ชื่อสาขา</label>
+        </div>
+        <p class="store-copy-preview" aria-live="polite"><span>ตัวอย่าง</span><output id="storeCopyPreview"></output></p>
+      </div>
+      <div class="set-card">
+        <div class="set-h">
           <strong>Navigation Priority</strong>
           <small>เลือกว่าจะให้ “ลิงก์” หรือ “lat/lng” ถูกใช้เป็นอันดับแรก</small>
         </div>
@@ -2278,14 +2290,33 @@
     });
   }
 
-  function storeCopyText_(place){
+  function normalizeStoreCopyFields_(value){
+    var fields = value && typeof value === 'object' ? value : {};
+    var result = {account: fields.account !== false, number: fields.number !== false, name: fields.name !== false};
+    if(!result.account && !result.number && !result.name) return {account:true, number:true, name:true};
+    return result;
+  }
+
+  function storeCopyText_(place, fields){
     if(!place) return '';
-    var account = String(place.account || '').trim();
-    var accountName = String(place.account_name || '').trim();
-    var number = String(place.number || '').trim();
-    var name = String(place.name || '').trim();
-    if(accountName) return [account, accountName].filter(Boolean).join(' ');
-    return [account, number, name].filter(Boolean).join(' ');
+    var selected = normalizeStoreCopyFields_(fields || (SETTINGS && SETTINGS.storeCopyFields));
+    // These are the independent master data fields. Do not use place.name,
+    // which is a display label and may already contain account and number.
+    var account = String(place.account ?? '').trim();
+    var number = String(place.number ?? '').trim();
+    var name = String(place.account_name ?? '').trim();
+    return [selected.account ? account : '', selected.number ? number : '', selected.name ? name : ''].filter(Boolean).join(' ');
+  }
+
+  function readStoreCopyFieldsUI_(){
+    return {account:$('copyStoreAccount').checked, number:$('copyStoreNumber').checked, name:$('copyStoreName').checked};
+  }
+
+  function updateStoreCopyPreview_(){
+    var fields = readStoreCopyFieldsUI_();
+    var any = fields.account || fields.number || fields.name;
+    $('storeCopyPreview').textContent = any ? storeCopyText_({account:'7-ELEVEN',number:'01234',account_name:'สาขาตัวอย่าง'},fields) : 'เลือกอย่างน้อย 1 รายการ';
+    $('setSave').disabled = !any;
   }
 
   async function copyText_(text){
@@ -2382,7 +2413,7 @@
   var SETTINGS = loadSettings_();
 
   function loadSettings_(){
-    var def = { navPriority: 'linkFirst', showWebRoute: true, gpsMode: 'normal', saveAndVisit: false };
+    var def = { navPriority: 'linkFirst', showWebRoute: true, gpsMode: 'normal', saveAndVisit: false, storeCopyFields: normalizeStoreCopyFields_() };
     try{
       var raw = localStorage.getItem(SETTINGS_KEY);
       if(!raw) return def;
@@ -2390,7 +2421,7 @@
       if(!obj || typeof obj !== 'object') return def;
       var v = (obj.navPriority === 'latLngFirst') ? 'latLngFirst' : 'linkFirst';
       var gpsMode = obj.gpsMode === 'realtime' ? 'realtime' : 'normal';
-      return { navPriority: v, showWebRoute: obj.showWebRoute !== false, gpsMode: gpsMode, saveAndVisit: obj.saveAndVisit === true };
+      return { navPriority: v, showWebRoute: obj.showWebRoute !== false, gpsMode: gpsMode, saveAndVisit: obj.saveAndVisit === true, storeCopyFields: normalizeStoreCopyFields_(obj.storeCopyFields) };
     }catch(e){
       return def;
     }
@@ -2410,6 +2441,12 @@
     var gpsMode = (SETTINGS && SETTINGS.gpsMode) === 'realtime' ? 'realtime' : 'normal';
     document.querySelectorAll('input[name="gpsMode"]').forEach(function(r){ r.checked = (r.value === gpsMode); });
 
+    var fields = normalizeStoreCopyFields_(SETTINGS.storeCopyFields);
+    $('copyStoreAccount').checked = fields.account;
+    $('copyStoreNumber').checked = fields.number;
+    $('copyStoreName').checked = fields.name;
+    updateStoreCopyPreview_();
+
     $('setOverlay').classList.add('show');
     $('setOverlay').setAttribute('aria-hidden','false');
     document.body.classList.add('set-open');
@@ -2425,7 +2462,9 @@
     v = (v === 'latLngFirst') ? 'latLngFirst' : 'linkFirst';
     var gpsSel = document.querySelector('input[name="gpsMode"]:checked');
     var gpsMode = gpsSel && gpsSel.value === 'realtime' ? 'realtime' : 'normal';
-    var next = { navPriority: v, showWebRoute: $('showWebRoute').checked, gpsMode: gpsMode, saveAndVisit: $('saveAndVisit').checked };
+    var fields = readStoreCopyFieldsUI_();
+    if(!fields.account && !fields.number && !fields.name){ updateStoreCopyPreview_(); return; }
+    var next = { navPriority: v, showWebRoute: $('showWebRoute').checked, gpsMode: gpsMode, saveAndVisit: $('saveAndVisit').checked, storeCopyFields: fields };
     saveSettings_(next);
     if(!next.showWebRoute) clearWebRoute_();
     if(map) renderMap();
@@ -2441,6 +2480,7 @@
   $('setClose').addEventListener('click', closeSettings);
   $('setCancel').addEventListener('click', closeSettings);
   $('setSave').addEventListener('click', saveSettingsFromUI);
+  ['copyStoreAccount','copyStoreNumber','copyStoreName'].forEach(function(id){ $(id).addEventListener('change', updateStoreCopyPreview_); });
   $('setOverlay').addEventListener('click', function(ev){
     if(ev.target && ev.target.id === 'setOverlay') closeSettings();
   });

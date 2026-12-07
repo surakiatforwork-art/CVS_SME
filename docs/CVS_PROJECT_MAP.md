@@ -162,3 +162,7 @@ flowchart TD
 - Native/Glass header now stacks count labels and values above a horizontal visited/total progress rail and percent. renderStats derives it from the same route-scoped renderTopStats output, shows unknown until counts arrive, and handles 0/100% safely. Classic hides the rail and retains the old layout.
 - Mobile map header stays at 25% viewport height. Native/Glass map canvas fills the available width/height; the chevron speed dial is a circular 44px button in both states. Four actions retain their labels, handlers, and expanded behavior.
 - Appearance fixture tests actual renderTopStats route changes, loading/empty/complete progress, rail dimensions and count alignment, map canvas bounds, all existing responsive and rollback checks.
+
+### Native contrast and configurable marker copy
+- Native-only header and bottom navigation use stronger distinct mint/teal surfaces; active tab has a subtle filled background. Glass/Classic palettes and layout remain unchanged.
+- Settings > ข้อมูลสำหรับคัดลอก uses three checkboxes, live preview and existing Save/Cancel. storeCopyFields in PT_GBKK4_SETTINGS_V1 defaults to all three true; at least one must be selected. The marker copy handler reads account, number and account_name separately, skips missing fields and never substitutes a composite display label. Report COPY is unchanged.

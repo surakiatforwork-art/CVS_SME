@@ -55,7 +55,7 @@ try{
  const theme=()=>page.locator('html').getAttribute('data-cvs-theme');
  const colors=()=>page.evaluate(()=>{
    const style=s=>getComputedStyle(document.querySelector(s));
-   return {header:style('header').backgroundImage,headerColor:style('header').backgroundColor,body:style('body').backgroundColor,card:style('.item').backgroundColor,report:style('.a-report').backgroundColor,active:style('#tabList').backgroundColor,sync:style('#btnSync').backgroundColor,history:style('#mapFabToggle').backgroundColor,secondary:style('#fitPill').backgroundColor};
+   return {header:style('header').backgroundImage,headerColor:style('header').backgroundColor,nav:style('.bottom-tabs').backgroundColor,body:style('body').backgroundColor,card:style('.item').backgroundColor,report:style('.a-report').backgroundColor,active:style('#tabList').backgroundColor,sync:style('#btnSync').backgroundColor,history:style('#mapFabToggle').backgroundColor,secondary:style('#fitPill').backgroundColor};
  });
  const light=await colors();
  assert.equal(await page.locator('#mapFabToggle').getAttribute('aria-expanded'),'false');
@@ -68,7 +68,7 @@ try{
    assert.ok(light.header.includes('rgb(220, 236, 230)'),JSON.stringify(light));
    assert.equal(light.active,light.sync);
    assert.equal(await page.locator('header .search').evaluate(e=>getComputedStyle(e).borderRadius),'999px');
-  }else assert.equal(light.headerColor,'rgb(220, 236, 230)');
+  }else {assert.equal(light.headerColor,'rgb(172, 220, 202)');assert.equal(light.nav,'rgb(210, 233, 223)');assert.notEqual(light.nav,light.body);assert.notEqual(light.active,light.nav);}
   assert.equal(light.report,light.sync);assert.notEqual(light.history,light.sync);
   assert.equal(await page.locator('#btnMenu svg').evaluate(e=>e.getBoundingClientRect().width),23);
  }
@@ -84,7 +84,7 @@ try{
  const dark=await colors();
  if(targetStyle==='classic')assert.ok(dark.header.includes('rgb(36, 106, 89)'),JSON.stringify(dark));
  else if(targetStyle==='glass')assert.ok(dark.header.includes('rgb(32, 60, 55)'),JSON.stringify(dark));
- else assert.equal(dark.headerColor,'rgb(32, 60, 55)');
+ else {assert.equal(dark.headerColor,'rgb(36, 91, 79)');assert.equal(dark.nav,'rgb(36, 63, 56)');assert.notEqual(dark.nav,dark.body);assert.notEqual(dark.active,dark.nav);}
  assert.notEqual(dark.history,light.history);assert.notEqual(dark.secondary,light.secondary);
  if(targetStyle==='classic')assert.equal(dark.report,dark.history);else assert.equal(dark.report,dark.sync);
  assert.notEqual(dark.card,dark.body);
