@@ -1,0 +1,129 @@
+# CVS — Project Map & Engineering Handoff
+Updated: 2026-12-07 | Scope: PHANToM CVS + SME CVS
+
+## Start here
+"CVS" means both parallel web projects. Implement equivalent functionality in both; never copy project-specific endpoints, account catalogs, data, auth configuration or deployment settings blindly. Keep Leaflet/OpenStreetMap; Google Maps migration is deferred because of potential costs. Audit status is recorded in CVS_CODE_AUDIT_2026-12-07.md. Recheck HEAD, working tree and current source before editing: line references are anchors at the audited baseline, not permanent APIs.
+
+| Project | Local root | Remote | Audited main |
+|---|---|---|---|
+| PHANToM | C:\Project_winsurf\CVS | surakiatforwork-art/CVS_PHANToM | 4ae60ca |
+| SME | C:\Project_winsurf\CVS_SME | surakiatforwork-art/CVS_SME | b7403a2 |
+
+## Architecture mind map
+```mermaid
+mindmap
+  root((CVS parallel projects))
+    Web shell index.html
+      Map and list
+        Leaflet OSM
+        GPS and navigation
+        Route filters and visited state
+        Location editor
+      Report popup
+        REPORT_SESSION and REPORT_CTX
+        Config cache and iframe
+        runReportPrefill_ and verified synchronous apply
+      Cache and localStorage
+        PLACES and sheet snapshot
+        Visit outbox
+        Noted outbox
+        History
+    Tools
+      Report.html
+        SKU checks and order quantities
+        Summary and promotion media
+        Issue and note
+        Save Copy LINE and print
+      ReportAdmin.html
+        Account config and sort
+        Config sync
+      order-pk.js
+      backend-client.js
+      worker-auth.js
+      Mjob_Helper and Timestamp
+    Backend per project
+      Cloudflare Worker
+        teams and stores
+        report-config
+        D1 field revisions
+        idempotency and outbox
+      D1 migrations 0001 to 0006
+      Apps Script bridge
+        Google Sheets
+        field edit tracking
+        snapshot and writes
+      Hourly sync and conflict resolution
+    Local verification
+      Node smoke and regression
+      SQLite binding test
+      Report compact PK test
+    PHANToM local native MVP
+      android-app
+      Kotlin Compose and MapLibre
+      not tracked in audited web repository
+```
+
+## Data flow
+```mermaid
+flowchart TD
+  S[Google Sheets] <--> B[Apps Script bridge]
+  B <--> W[Cloudflare Worker sync cycle]
+  W <--> D[(D1 stores and report config)]
+  D --> W
+  W --> C[backend-client.js]
+  C --> P[index.html PLACES and cache]
+  O[Browser noted and visit outboxes] --> P
+  P --> F[Report iframe Tools/Report.html]
+  C --> K[Account report config cache]
+  K --> F
+  F -->|Save or Copy| O
+  O -->|Sync pending writes| C
+  F --> H[Local report history]
+  F --> L[LINE and print workflows]
+  A[Tools/ReportAdmin.html] --> C
+```
+
+## Source lookup table
+| Concern | File and symbol |
+|---|---|
+| Map / GPS | index.html initMap (2826), setCurrentLocation (2892 approx), renderMap (4335) |
+| Location editor | index.html openLocationEditor (3184 approx), saveLocationEditor_ |
+| Report popup | index.html openReport (3700), closeReport (3784), repClose markup (1686) |
+| Session identity | index.html buildReportSession_ (3405), resolveSafeReportCopyContext_ (3458) |
+| Saved data decode | index.html readPlaceNoted_ (3578), buildReportPrefillPayload_ (3631) |
+| Refill transport | index.html runReportPrefill_, reportSavedPlace_, refreshReport_, reportRequestCurrent_; Tools/Report.html __PT_APPLY_PREFILL |
+| Config cache | index.html refreshReportConfigCache_ (2116); Tools/Report.html getLatestReportConfig (1789), loadOnlineReportConfig (1868) |
+| Apply saved data | Tools/Report.html applyPrefill (3168); applySkuChecksToDom (2146), applyPromotionMediaSelectionsToDom (2279), applyOrderQuantitiesToDom (PHANToM 2125, SME 2076) |
+| Save and copy | Tools/Report.html buildNotedPayloadForParent (2296), queueEmbeddedNotedOutbox (2309), doSave (2855), notifyParentReportCopied (2334), notifyParentReportSaved (2359) |
+| Local state / write | index.html readNotedOutbox_ (4579), applyNotedOutboxToResult_ (4637), syncNotedOutbox_ (4686), persistReportNotedFromPayload_ (4840), doLoadPlaces_ (4915) |
+| Report admin | Tools/ReportAdmin.html sync (PHANToM 152, SME 151), applyDraggedOrder (79) |
+| API transport | Tools/backend-client.js workerPlaces (79), workerReportConfig (94), workerMutation (101) |
+| Worker | workers/cvs-phantom-api-dev/src/index.js or workers/cvs-sme-api/src/index.js: getStores, getReportConfig, mutateStoreField, saveReportConfig, runSyncCycle, processOutbox, handleSheetSnapshot |
+| Sheets bridge | apps-script/cvs-phantom-bridge-dev/Code.js or apps-script/cvs-sme-bridge/Code.js: getPlaces_, saveNoted_, setField_, getReportConfig_, saveReportConfigBulk_, buildFreshSheetSnapshot_ |
+| Tests | test/7eleven-report-compact.mjs; workers/*/test/*.mjs; PHANToM apps-script/*/test/bridge-smoke.cjs |
+
+## Report state boundaries
+- Saved store record `noted` v4: locationArea, issue, note, skuChecks, orderQuantities, summarySelections, promotionMediaSelections; reportDateISO and updatedAt are also written by parent save logic. Protected field: reportDateISO is never restored from a store note. Prefill and Refresh preserve the displayed date and its mode; default/manual date behavior remains unchanged.
+- Identity = sheetName + placeId + session token, plus account/branch metadata validation. Never resolve only by branch ID across sheets.
+- Account catalog and monthly STAR/SKIP flags are not per-store draft values. Keep them unchanged by Refresh.
+- Explicit Save and Copy enqueue a durable noted outbox; unsaved edits inside the embedded form are distinct from already-saved pending writes. Keep pending saves even when refreshing. Local history and standalone drafts are separate.
+- Worker is the default API path; legacy mode exists. Sync is hourly in checked-in wrangler config; actual deployment not verified. Do not force a Sheet sync for each popup refresh.
+- For Refresh use a read-only latest store snapshot + pending saved outbox, with validated catalog; full replace current store form on success; no confirmation dialog. On retrieval/apply failure retain pre-refresh visible form. No save, copy, history creation, visit changes, or queue deletion.
+
+## Original implementation checklist (historical)
+1. Recheck both git trees and existing work. Read audit and this map.
+2. Add same Refresh icon immediately left of repClose in both index.html files.
+3. Use session-scoped operation and one in-flight refresh. Cancel/invalidate old callbacks when closing/reopening.
+4. Get current saved store state and latest verified config. Handle offline/cache explicitly.
+5. Apply normalized full replacement only when ready, verify actual rendered applicable keys, report missing retired/disabled keys separately, bounded retry <=3.
+6. Preserve prior form on failure; don't touch global flags, saved pending writes, history, database schema or unrelated features.
+7. Test both repositories with fixtures: incomplete prefill, reset unsaved values, slow/out-of-order requests, rapid A/B open, close during load, pending saves, no saved note, stale catalog, failure/offline, account-specific flags and existing report/PK flow.
+8. Review paired diffs; release/deploy only with separate approval.
+
+## Implementation update — 2026-12-07
+- Open and Refresh share `runReportPrefill_`. The parent waits for the catalog, re-resolves the store by sheet + ID, overlays pending saved outbox data, and calls the iframe's synchronous `__PT_APPLY_PREFILL`. Old interval/message ACK flow removed.
+- Manual Refresh reads current backend store data and verified catalog. It replaces unsaved store fields without confirmation; if retrieval/apply fails, preserve the existing draft. Open may use an explicitly indicated cached/built-in catalog when offline. Retry at most three attempts; timeout stops the operation.
+- The iframe verifies applicable rendered text, SKU, order, summary and promotion inputs, distinguishes inactive/unknown IDs, and rolls back original DOM nodes if application fails. Normalizers retain dynamic catalog IDs until rendering. Date and shared flags are protected.
+- Cross-sheet local note patching is guarded by sheet identity. No database schema or backend deployment changes.
+- Test: `test/report-refresh-browser.mjs` (Playwright Chromium, local fixture, real iframe, mock API). Install playwright in a test workspace or set PLAYWRIGHT_PATH to an existing installation. Run with node. Ten scenarios per project.
+- Existing source line numbers above describe the audit baseline; use symbol names to locate the updated implementation.

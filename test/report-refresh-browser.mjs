@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createServer} from 'node:http';
+import {createRequire} from 'node:module';
+import {join,resolve,dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
+const require=createRequire(import.meta.url);
+const {chromium}=require(process.env.PLAYWRIGHT_PATH || 'playwright');
+const index=readFileSync(join(root,'index.html'),'utf8');
+const section=(a,b)=>index.slice(index.indexOf(a),index.indexOf(b,index.indexOf(a)));
+const overlay=section('<div id="repOverlay"','<div id="historyOverlay"');
+const logic=section('  function reportRequestCurrent_','  function openReportHistory()');
+const realHelpers=section('  function reportNotedDefaults_','  function reportRequestCurrent_');
+const fixture=`<!doctype html><meta charset="utf-8">${overlay}<script>
+var $=id=>document.getElementById(id);
+var CURRENT_SHEET='TEAM-A', REPORT_OPEN_REQUEST_ID=0, REPORT_SESSION=null, REPORT_CTX=null, REPORT_PREFILL_ACKED=false;
+var REPORT_FRAME_READY=false, REPORT_TRIMMED=false, REPORT_EMBED_PATCHED=false, REPORT_COPY_HOOKED=false;
+var CONFIG={REPORT_PATH:'Tools/Report.html'};
+var config={ok:true,version:1,items:[
+{kind:'sku',id:'sku1',active:true,sort:1,data:{label:'SKU 1',pk:3}},
+{kind:'sku',id:'sku2',active:true,sort:2,data:{label:'SKU 2',pk:3}},
+{kind:'summary',id:'summary1',active:true,sort:1,data:{label:'Summary 1'}},
+{kind:'promotion',id:'promo1',active:true,sort:1,data:{label:'Promo 1'}},
+{kind:'promotion',id:'promo2',active:true,sort:2,data:{label:'Promo 2'}}]};
+var A={id:'A',name:'A',account:'7-ELEVEN',number:'1',account_name:'A',noted:JSON.stringify({note:'saved A',issue:'saved issue',skuChecks:{sku1:true},orderQuantities:{sku1:6},summarySelections:{summary1:true},promotionMediaSelections:{promo1:true},reportDateISO:'2001-01-01'})};
+var B={id:'B',name:'B',account:'7-ELEVEN',number:'2',account_name:'B',noted:JSON.stringify({note:'saved B',skuChecks:{sku2:true}})};
+var localPlaces=[A,B], remotePlaces=[A,B], pending={}, configOK=true, remoteOK=true, hold=null, messages=[], seq=0, reads=0;
+function getReportSession_(){return REPORT_SESSION;}
+function buildReportSession_(p,s){return {token:'token'+(++seq),placeId:p.id,sheetName:s,account:p.account,branchCode:p.number,branchName:p.account_name};}
+function payloadMatchesPlaceContext_(s,p){return s.account===p.account && s.branchCode===p.number && s.branchName===p.account_name;}
+function getPlacesSnapshotForSheet_(s){return s===CURRENT_SHEET?localPlaces:[];}
+function applyNotedOutboxToResult_(r,s){return {places:r.places.map(p=>pending[s+'|'+p.id]?{...p,noted:pending[s+'|'+p.id]}:p)};}
+function refreshReportConfigCache_(){return Promise.resolve({verified:configOK,result:config});}
+function readReportConfigCache_(){return {result:config};}
+function apiGetPlaces(s){reads++;if(hold)return hold;return Promise.resolve({ok:remoteOK,places:remotePlaces});}
+function updateLocalNotedState_(id,noted,s){if(s===CURRENT_SHEET)localPlaces=localPlaces.map(p=>p.id===id?{...p,noted}:p);}
+function getReportWin(){return $('repFrame').contentWindow;}
+function getReportDoc(){return $('repFrame').contentDocument;}
+function sleep_(ms){return new Promise(r=>setTimeout(r,5));}
+function showToast(m){messages.push(m);}
+function tryTrimReportUI(){} function patchReportEmbedStorageOnce(){} function attachCopyHistoryHookOnce(){} function unlockReportFields_(){}
+${realHelpers}
+${logic}
+</script>`;
+const server=createServer((req,res)=>{
+ const path=new URL(req.url,'http://localhost').pathname;
+ if(path==='/'){res.setHeader('content-type','text/html; charset=utf-8');res.end(fixture);return;}
+ if(!path.startsWith('/Tools/')){res.writeHead(404);res.end();return;}
+ try{res.setHeader('content-type',path.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8');res.end(readFileSync(join(root,path.slice(1))));}catch{res.writeHead(404);res.end();}
+});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));
+const browser=await chromium.launch({headless:true});
+const page=await browser.newPage({viewport:{width:390,height:844}});
+const errors=[];
+page.on('pageerror',e=>{errors.push(String(e));console.error(e)});
+page.on('console',m=>{if(m.type()==='warning'||m.type()==='error')console.log('Browser:',m.text())});
+page.setDefaultTimeout(10000);
+const origin='http://127.0.0.1:'+server.address().port;
+await page.route('**/*',route=>route.request().url().startsWith(origin)?route.continue():route.abort());
+let cases=0;
+try{
+ await page.goto(origin);
+ await page.evaluate(()=>openReport(A));
+ await page.waitForFunction(()=>REPORT_PREFILL_ACKED&&!$('repRefresh').disabled);
+ const f=page.frameLocator('#repFrame');
+ const value=id=>f.locator('#'+id).inputValue();
+ const check=async(sel,expected)=>assert.equal(await f.locator(sel).isChecked(),expected,sel);
+ const refresh=async()=>{await page.locator('#repRefresh').click();await page.waitForFunction(()=>!$('repRefresh').disabled);};
+ const sku1='[data-sku-id="sku1"]',sku2='[data-sku-id="sku2"]';
+ assert.equal(await value('note'),'saved A');
+ await check(sku1+' [data-role="check"]',true);
+ await check(sku1+' [data-role="order-check"]',true);
+ assert.equal(await f.locator(sku1).getAttribute('data-order-quantity'),'6');
+ await check('[data-summary-id="summary1"]',true);
+ await check('[data-promotion-media-id="promo1"]',true);
+ assert.notEqual(await value('reportDate'),'2001-01-01'); cases++;
+ await f.locator('#reportDate').fill('2026-11-30');
+ await f.locator('#note').fill('unsaved draft');
+ await f.locator(sku1+' [data-role="check"]').uncheck();
+ await f.locator(sku2+' [data-role="check"]').check();
+ await f.locator('[data-promotion-media-id="promo2"]').check();
+ await refresh();
+ assert.equal(await value('note'),'saved A');
+ assert.equal(await value('reportDate'),'2026-11-30');
+ await check(sku1+' [data-role="check"]',true);
+ await check(sku2+' [data-role="check"]',false);
+ await check('[data-promotion-media-id="promo2"]',false);cases++;
+ await page.evaluate(()=>{pending['TEAM-A|A']=JSON.stringify({note:'pending save',promotionMediaSelections:{promo2:true}})});
+ await refresh();assert.equal(await value('note'),'pending save');
+ await check('[data-promotion-media-id="promo2"]',true);
+ await check('[data-promotion-media-id="promo1"]',false);
+ assert.ok(await page.evaluate(()=>pending['TEAM-A|A']));cases++;
+ await page.evaluate(()=>{delete pending['TEAM-A|A'];remotePlaces=[{...A,noted:JSON.stringify({note:'new backend note',promotionMediaSelections:{promo3:true,retired:true}})},B];config={...config,version:2,items:[...config.items,{kind:'promotion',id:'promo3',active:true,sort:3,data:{label:'New promotion'}}]};});
+ await refresh();assert.equal(await value('note'),'new backend note');
+ await check('[data-promotion-media-id="promo3"]',true);
+ assert.ok(await page.evaluate(()=>messages.some(m=>m.includes('1'))));cases++;
+ await f.locator('#note').fill('keep me on failure');
+ await page.evaluate(()=>{configOK=false;reads=0});
+ await refresh();assert.equal(await value('note'),'keep me on failure');
+ assert.equal(await page.evaluate(()=>reads),3);assert.equal(await value('reportDate'),'2026-11-30');cases++;
+ await page.evaluate(()=>{configOK=true;remoteOK=false});
+ await refresh();assert.equal(await value('note'),'keep me on failure');cases++;
+ await page.evaluate(()=>{remoteOK=true;remotePlaces=[{...A,noted:JSON.stringify({note:'fresh A'})},B];hold=new Promise(r=>window.releaseOld=r);refreshReport_()});
+ await page.evaluate(()=>{closeReport();openReport(B)});
+ await page.waitForFunction(()=>REPORT_PREFILL_ACKED&&!$('repRefresh').disabled);
+ assert.equal(await value('note'),'saved B');
+ await page.evaluate(()=>{releaseOld({ok:true,places:remotePlaces});hold=null});
+ await page.waitForTimeout(100);
+ assert.equal(await value('note'),'saved B');cases++;
+ await page.evaluate(()=>{remotePlaces=[{...B,noted:null}];});
+ await refresh();
+ await check(sku2+' [data-role="check"]',false);
+ await check('[data-promotion-media-id="promo3"]',false);cases++;
+ await f.locator('#note').fill('rollback draft');
+ await page.evaluate(()=>{remotePlaces=[{...B,account:'WRONG',noted:'wrong store'}]});
+ await refresh();assert.equal(await value('note'),'rollback draft');cases++;
+ // Direct transaction failure must restore the previous draft, not report success.
+ await page.evaluate(()=>{const w=getReportWin();const r=REPORT_OPEN_REQUEST_ID+1;try{w.__PT_APPLY_PREFILL({placeId:'B',sheetName:'TEAM-A',reportToken:REPORT_SESSION.token,prefillRequestId:r,account:'NOT AN ACCOUNT',branchCode:'2',branchName:'B',noted:{note:'bad'},reportConfig:config});throw new Error('should fail')}catch(e){if(e.message==='should fail')throw e}});
+ assert.equal(await value('note'),'rollback draft');assert.equal(await value('reportDate'),'2026-11-30');cases++;
+ assert.deepEqual(errors,[]);
+ console.log('Report refresh browser regression PASS: '+cases+' scenarios');
+}finally{await browser.close();server.close();}

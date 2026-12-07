@@ -1417,42 +1417,12 @@
   }
 
   function normalizeSummarySelections(raw){
-    const out = {};
-    if (!raw || typeof raw !== "object") return out;
-
-    if (Array.isArray(raw)){
-      for (const id of raw){
-        if (typeof id !== "string") continue;
-        if (!SUMMARY_TOPICS.some((topic) => topic.id === id)) continue;
-        out[id] = true;
-      }
-      return out;
-    }
-
-    for (const topic of SUMMARY_TOPICS){
-      out[topic.id] = !!raw[topic.id];
-    }
-
-    return out;
+    return normalizeSkuChecks(raw);
   }
 
   function normalizePromotionMediaSelections(raw){
-    const out = {};
-    if (!raw || typeof raw !== "object") return out;
-
-    if (Array.isArray(raw)){
-      for (const id of raw){
-        if (typeof id !== "string") continue;
-        if (!PROMOTION_MEDIA_ITEMS.some((item) => item.id === id)) continue;
-        out[id] = true;
-      }
-      return out;
-    }
-
-    for (const item of PROMOTION_MEDIA_ITEMS){
-      out[item.id] = !!raw[item.id];
-    }
-    return out;
+    // Do not filter saved IDs against the previous account catalog.
+    return normalizeSkuChecks(raw);
   }
 
   function stripPromotionMediaSection(value){
@@ -1520,7 +1490,7 @@
     const left = normalizeSummarySelections(a);
     const right = normalizeSummarySelections(b);
 
-    return SUMMARY_TOPICS.every((topic) => !!left[topic.id] === !!right[topic.id]);
+    return [...new Set([...Object.keys(left), ...Object.keys(right)])].every(id => !!left[id] === !!right[id]);
   }
 
   function isDuplicateHistoryEntry(a, b){
@@ -2094,7 +2064,7 @@
     return out;
   }
 
-  function loadGlobalSkuFlags(){
+  function loadGlobalSkuFlags(persistDefaults = true){
     const raw = loadJSON(STORE_SKU_GLOBAL, null);
     const storedFlags = (raw && typeof raw === "object" && raw.flags && typeof raw.flags === "object")
       ? raw.flags
@@ -2117,7 +2087,7 @@
     }
 
     globalSkuFlags = out;
-    if (usePresetDefaults){
+    if (usePresetDefaults && persistDefaults){
       saveGlobalSkuFlags();
     }
   }
@@ -3165,49 +3135,116 @@
     );
   });
 
-  async function applyPrefill(payload){
+  // Synchronous transaction: no network awaits between applying and verifying.
+  // Parent resolves the catalog and saved store before invoking this function.
+  function applyPrefill(payload){
     payload = payload || {};
-    const own = (k) => Object.prototype.hasOwnProperty.call(payload, k);
-    const noted = normalizeNotedState((payload.noted && typeof payload.noted === "object") ? payload.noted : payload);
+    const requestId = Number(payload.prefillRequestId);
+    const token = String(payload.reportToken || "");
+    if (!EMBED || !token || !payload.placeId || !payload.sheetName || !Number.isSafeInteger(requestId)){
+      throw new Error("Invalid report prefill context");
+    }
+    const saved = normalizeNotedState(payload.noted || payload);
+    const nextAccount = String(payload.account ?? "").trim().toUpperCase();
+    const nextCode = String(payload.branchCode ?? "").trim();
+    const nextName = String(payload.branchName ?? "").trim();
+    const before = {
+      account: account.value, branchCode: branchCode.value, branchName: branchName.value,
+      locationArea: locationArea.value, issue: issue.value, note: note.value,
+      skuNodes: Array.from(skuListAll.childNodes), summaryNodes: Array.from(summaryTopicList.childNodes),
+      promotionNodes: Array.from(promotionMediaList.childNodes),
+      skuItems: SKU_ITEMS, summaries: SUMMARY_TOPICS, promotions: PROMOTION_MEDIA_ITEMS,
+      layouts: REPORT_COPY_LAYOUTS, defaults: DEFAULT_SKU_GLOBAL_FLAGS, itemMap: SKU_ITEM_MAP,
+      flags: globalSkuFlags, context: embedPrefillContext
+    };
 
-    if (own("placeId")) embedPrefillContext.placeId = String(payload.placeId ?? "").trim();
-    if (own("reportToken")) embedPrefillContext.reportToken = String(payload.reportToken ?? "").trim();
-    if (own("sheetName")) embedPrefillContext.sheetName = String(payload.sheetName ?? "").trim();
+    function setArea(value){
+      const text = String(value || "");
+      // Retain a saved legacy area even if it is absent from today's options.
+      for (const option of Array.from(locationArea.querySelectorAll("[data-prefill-legacy]"))) option.remove();
+      if (text && !Array.from(locationArea.options).some(option => option.value === text)){
+        const option = new Option(text, text);
+        option.dataset.prefillLegacy = "true";
+        locationArea.add(option);
+      }
+      locationArea.value = text;
+    }
 
-    if (own("account")) account.value = String(payload.account ?? "").trim();
-    if (own("branchCode")) branchCode.value = String(payload.branchCode ?? "").trim();
-    if (own("branchName")) branchName.value = String(payload.branchName ?? "").trim();
+    function renderState(state){
+      renderSummaryTopics(); renderPromotionMedia(); renderSkuLists();
+      applyGlobalFlagsToDom();
+      updateSkuVisibility();
+      applySkuChecksToDom(state.skuChecks);
+      applyOrderQuantitiesToDom(state.orderQuantities);
+      applySummarySelectionsToDom(state.summarySelections);
+      applyPromotionMediaSelectionsToDom(state.promotionMediaSelections);
+      updatePreview();
+    }
 
-    locationArea.value = noted.locationArea || "";
-    issue.value = issueValueOrDefault(noted.issue);
-    note.value = String(noted.note ?? "");
-    updatePreview();
-    await loadOnlineReportConfig(account.value, !!payload.forceConfigRefresh, {
-      skuChecks: noted.skuChecks || {},
-      orderQuantities: noted.orderQuantities || {},
-      summarySelections: noted.summarySelections || {},
-      promotionMediaSelections: noted.promotionMediaSelections || {}
-    }, payload.reportConfigVersion ?? null, !!payload.cacheOnly);
-    setStatus("wait", "Prefill แล้ว (Popup)");
+    function verifyMap(expected, actual, allowed, label, excluded){
+      for (const [id, value] of Object.entries(expected)){
+        if (!value) continue;
+        if (!allowed.has(id)){ excluded.push(label + ":" + id); continue; }
+        if (actual[id] !== value) throw new Error("Incomplete prefill: " + label + ":" + id);
+      }
+      for (const [id, value] of Object.entries(actual)){
+        if (value && expected[id] !== value) throw new Error("Unexpected prefill: " + label + ":" + id);
+      }
+    }
+
+    ++reportConfigRequestId; // invalidate any earlier async account/config request
+    reportConfigLoading = null;
+    reportConfigLoadingAccount = "";
+    try{
+      account.value = nextAccount;
+      branchCode.value = nextCode;
+      branchName.value = nextName;
+      setArea(saved.locationArea);
+      issue.value = issueValueOrDefault(saved.issue);
+      note.value = String(saved.note ?? "");
+      restoreBuiltinReportConfig();
+      if (payload.reportConfig){
+        if (!payload.reportConfig.ok || !Array.isArray(payload.reportConfig.items)) throw new Error("Invalid report config");
+        applyRemoteReportConfig(nextAccount, payload.reportConfig.items);
+      }
+      loadGlobalSkuFlags(false); // read only: refresh must not change shared preferences
+      renderState(saved);
+
+      if (account.value !== nextAccount || branchCode.value !== nextCode || branchName.value !== nextName ||
+          locationArea.value !== String(saved.locationArea || "") ||
+          issue.value !== issueValueOrDefault(saved.issue) || note.value !== String(saved.note ?? "")){
+        throw new Error("Report text prefill incomplete");
+      }
+      const activeSku = new Set(getActiveSkuItems().filter(item => normalizeMonthlyFlag(globalSkuFlags[item.id]) !== MONTHLY_FLAG_SKIP).map(item => item.id));
+      const orderSku = nextAccount === "7-ELEVEN" ? activeSku : new Set();
+      const excluded = [];
+      verifyMap(saved.skuChecks, collectSkuChecksFromDom(), activeSku, "sku", excluded);
+      verifyMap(saved.orderQuantities, collectOrderQuantitiesFromDom(), orderSku, "order", excluded);
+      verifyMap(saved.summarySelections, collectSummarySelectionsFromDom(), new Set(SUMMARY_TOPICS.map(item => item.id)), "summary", excluded);
+      verifyMap(saved.promotionMediaSelections, collectPromotionMediaSelectionsFromDom(), new Set(PROMOTION_MEDIA_ITEMS.map(item => item.id)), "promotion", excluded);
+
+      // Date and date mode are deliberately outside the per-store saved state.
+      embedPrefillContext = { placeId: String(payload.placeId), reportToken: token, sheetName: String(payload.sheetName) };
+      setStatus(payload.configVerified && !excluded.length ? "ok" : "wait",
+        excluded.length ? "มีรายการที่ไม่ได้ใช้งานใน Config ปัจจุบัน: " + excluded.length :
+        payload.configVerified ? "โหลดข้อมูลครบแล้ว" : "ใช้ Config ที่บันทึกไว้/ในเครื่อง");
+      return { ok:true, reportToken:token, prefillRequestId:requestId, excluded };
+    }catch(error){
+      account.value = before.account; branchCode.value = before.branchCode; branchName.value = before.branchName;
+      setArea(before.locationArea); issue.value = before.issue; note.value = before.note;
+      SKU_ITEMS = before.skuItems; SUMMARY_TOPICS = before.summaries; PROMOTION_MEDIA_ITEMS = before.promotions;
+      REPORT_COPY_LAYOUTS = before.layouts; DEFAULT_SKU_GLOBAL_FLAGS = before.defaults; SKU_ITEM_MAP = before.itemMap;
+      globalSkuFlags = before.flags; embedPrefillContext = before.context;
+      // Restore original DOM nodes so unsaved input and disclosure state survive a failed apply.
+      skuListAll.replaceChildren(...before.skuNodes);
+      summaryTopicList.replaceChildren(...before.summaryNodes);
+      promotionMediaList.replaceChildren(...before.promotionNodes);
+      updatePreview();
+      throw error;
+    }
   }
 
   window.__PT_APPLY_PREFILL = applyPrefill;
-
-  window.addEventListener("message", (e) => {
-    const msg = e && e.data;
-    if (!msg || msg.type !== "PT_PREFILL") return;
-
-    try{
-      if (location.origin && e.origin && e.origin !== location.origin) return;
-    } catch (err){}
-
-    Promise.resolve(applyPrefill(msg.payload || {})).finally(() => {
-      try{
-        const targetOrigin = (location.origin && location.origin !== "null") ? location.origin : "*";
-        window.parent && window.parent.postMessage({ type: "PT_PREFILL_ACK", reportToken: String(msg.payload && msg.payload.reportToken || ""), prefillRequestId: Number(msg.payload && msg.payload.prefillRequestId) }, targetOrigin);
-      } catch (err){}
-    });
-  });
 
   function applyEmbedModeUI(){
     if (!EMBED) return;

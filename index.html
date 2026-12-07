@@ -1000,6 +1000,11 @@
       font-weight:1000;
       cursor:pointer;
     }
+    #repRefresh{margin-left:auto;flex:none;display:grid;place-items:center;padding:8px 10px}
+    #repRefresh:disabled{opacity:.5;cursor:wait}
+    #repOverlay[aria-busy="false"] .rep-frame-loader .spinner{display:none}
+    #repRefresh svg{width:20px;height:20px}
+    #repRefresh + #repClose{margin-left:0;flex:none}
     .rep-frame-stage{position:relative;flex:1;min-height:0;background:#fff}
     .rep-frame-loader{position:absolute;inset:0;z-index:3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:linear-gradient(135deg,#f7fffd,#edf9f6);color:#386a63;font-weight:1000;transition:opacity .2s ease,visibility .2s ease}
     .rep-frame-loader .spinner{width:38px;height:38px;border-width:4px;margin:0}
@@ -1683,6 +1688,7 @@
     <div class="rep-bar">
       <div class="rep-title">🧾 Report</div>
       <div id="repSub" class="rep-sub">—</div>
+      <button id="repRefresh" class="rep-close" type="button" aria-label="Refresh Report" title="โหลดข้อมูลที่บันทึกล่าสุด"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 8a7 7 0 0 1 12-2l2 6M4 12l2 6a7 7 0 0 0 12-2"/></svg></button>
       <button id="repClose" class="rep-close" type="button">ปิด</button>
     </div>
     <div class="rep-frame-stage"><div class="rep-frame-loader"><div class="spinner"></div><span>กำลังเตรียม Report…</span></div><iframe id="repFrame" title="Report Popup" src=""></iframe></div>
@@ -2125,10 +2131,10 @@
           throw new Error((result && (result.message || result.error)) || "โหลด config รายงานไม่สำเร็จ");
         }
         if(cached && String(cached.version ?? "") === String(result.version ?? "")){
-          return { version:result.version, verified:true, changed:false };
+          return { version:result.version, verified:true, changed:false, result:result };
         }
         writeReportConfigCache_(accountKey, result);
-        return { version:result.version, verified:true, changed:true };
+        return { version:result.version, verified:true, changed:true, result:result };
       }).catch(function(){
         return { version:cached ? cached.version : null, verified:false, changed:false };
       }).finally(function(){
@@ -2144,7 +2150,7 @@
     var work = jsonp(metaUrl, 15000).then(function(meta){
       if(!meta || !meta.ok) throw new Error((meta && meta.message) || 'โหลดสถานะ config ไม่สำเร็จ');
       if(cached && Number(cached.version) === Number(meta.version)){
-        return { version: meta.version, verified:true, changed:false };
+        return { version: meta.version, verified:true, changed:false, result:cached.result };
       }
       var configUrl = apiUrl('getReportConfig', { account: accountKey });
       if(!configUrl) throw new Error('ยังไม่ได้ตั้งค่า CONFIG.API_URL');
@@ -2153,7 +2159,7 @@
           throw new Error((result && result.message) || 'โหลด config รายงานไม่สำเร็จ');
         }
         writeReportConfigCache_(accountKey, result);
-        return { version: result.version, verified:true, changed:true };
+        return { version: result.version, verified:true, changed:true, result:result };
       });
     }).catch(function(){
       return { version: cached ? cached.version : null, verified:false, changed:false };
@@ -3523,25 +3529,8 @@
   }
 
   function normalizeSummarySelectionsMap_(raw){
-    var out = {};
-    if(!raw || typeof raw !== 'object') return out;
-
-    if(Array.isArray(raw)){
-      for(var i=0;i<raw.length;i++){
-        var id = String(raw[i] || '').trim();
-        if(!id) continue;
-        if(!REPORT_SUMMARY_TOPICS.some(function(topic){ return topic.id === id; })) continue;
-        out[id] = true;
-      }
-      return out;
-    }
-
-    for(var j=0;j<REPORT_SUMMARY_TOPICS.length;j++){
-      var topic = REPORT_SUMMARY_TOPICS[j];
-      out[topic.id] = !!raw[topic.id];
-    }
-
-    return out;
+    // Preserve dynamic catalog IDs; filter only when rendering current inputs.
+    return normalizeSkuChecksMap_(raw);
   }
 
   function normalizePromotionMediaSelectionsMap_(raw){
@@ -3667,28 +3656,99 @@
     return payload;
   }
 
-  function postReportPrefillMessage_(payload){
-    var win = getReportWin();
-    if(!win) return false;
+  function reportRequestCurrent_(requestId, session){
+    return requestId === REPORT_OPEN_REQUEST_ID &&
+      REPORT_SESSION === session && session &&
+      String(CURRENT_SHEET || '') === session.sheetName &&
+      $('repOverlay').classList.contains('show');
+  }
 
-    payload = payload || buildReportPrefillPayload_(REPORT_CTX);
-    if(typeof payload.forceConfigRefresh === 'undefined') payload.forceConfigRefresh = true;
-    var msg = { type:'PT_PREFILL', payload: payload };
-    var targetOrigin = '*';
-    try{
-      if(location.origin && location.origin !== 'null') targetOrigin = location.origin;
-    }catch(e){}
+  function setReportPrefillLoading_(loading){
+    $('repRefresh').disabled = !!loading;
+    $('repFrame').inert = !!loading || !REPORT_PREFILL_ACKED;
+    $('repOverlay').setAttribute('aria-busy', String(!!loading));
+    setReportOverlayLoading_('repOverlay', !!loading || !REPORT_PREFILL_ACKED);
+    var label = $('repOverlay').querySelector('.rep-frame-loader span');
+    if(label) label.textContent = loading ? 'กำลังโหลดข้อมูล Report…' : 'โหลดข้อมูลไม่สำเร็จ กรุณากด Refresh';
+  }
 
+  function reportSavedPlace_(session, places){
+    var matches = places.filter(function(p){ return p && String(p.id) === session.placeId; });
+    if(matches.length !== 1) throw new Error('Store identity is missing or ambiguous');
+    var place = matches[0];
+    if(!payloadMatchesPlaceContext_(session, place)) throw new Error('Store context changed');
+    var result = applyNotedOutboxToResult_({places:[place]}, session.sheetName);
+    return result.places[0];
+  }
+
+  function reportReadWithDeadline_(promise){
+    var timer;
+    return Promise.race([promise, new Promise(function(_, reject){
+      timer = setTimeout(function(){ reject(new Error('Report load timed out')); }, 20000);
+    })]).finally(function(){ clearTimeout(timer); });
+  }
+
+  // Both initial open and manual refresh use the same verified replacement path.
+  async function runReportPrefill_(requestId, session, manual){
+    if(!reportRequestCurrent_(requestId, session)) return;
+    setReportPrefillLoading_(true);
     try{
-      win.postMessage(msg, targetOrigin);
-      return true;
-    }catch(e){
-      try{
-        win.postMessage(msg, '*');
-        return true;
-      }catch(err){}
-      return false;
+      var lastError;
+      for(var attempt=0; attempt<3; attempt++){
+        try{
+          var configWork = refreshReportConfigCache_(session.account);
+          var placesWork = manual ? apiGetPlaces(session.sheetName) : Promise.resolve(null);
+          var results = await reportReadWithDeadline_(Promise.all([configWork, placesWork]));
+          if(!reportRequestCurrent_(requestId, session)) return;
+          var config = results[0];
+          var cached = readReportConfigCache_(String(session.account || '').trim().toUpperCase());
+          var catalog = config.result || (cached && cached.result) || null;
+          if(manual && (!config.verified || !catalog)) throw new Error('Latest report config unavailable');
+          var places = getPlacesSnapshotForSheet_(session.sheetName);
+          if(manual){
+            if(!results[1] || !results[1].ok || !Array.isArray(results[1].places)) throw new Error('Latest store data unavailable');
+            places = results[1].places;
+          }
+          var place = reportSavedPlace_(session, places);
+          // A locally committed pending save always wins over a remote snapshot.
+          var payload = buildReportPrefillPayload_(place);
+          payload.reportConfig = catalog;
+          payload.configVerified = !!config.verified;
+          payload.prefillRequestId = requestId;
+          var win = getReportWin();
+          if(!win || typeof win.__PT_APPLY_PREFILL !== 'function') throw new Error('Report frame not ready');
+          if(!reportRequestCurrent_(requestId, session)) return;
+          var outcome = win.__PT_APPLY_PREFILL(payload);
+          if(!outcome || outcome.ok !== true || outcome.prefillRequestId !== requestId ||
+              outcome.reportToken !== session.token) throw new Error('Report prefill not verified');
+          if(!reportRequestCurrent_(requestId, session)) return;
+          REPORT_CTX = place;
+          if(manual) updateLocalNotedState_(place.id, place.noted, session.sheetName);
+          REPORT_PREFILL_ACKED = true;
+          if(!config.verified) showToast('ใช้ Configuration ที่บันทึกไว้ (ออฟไลน์)');
+          if(outcome.excluded.length) showToast('มีรายการเดิมที่ไม่อยู่ในรายการใช้งานปัจจุบัน: ' + outcome.excluded.length);
+          else if(manual) showToast('โหลดข้อมูลที่บันทึกล่าสุดแล้ว');
+          return;
+        }catch(error){
+          lastError = error;
+          if(!reportRequestCurrent_(requestId, session)) return;
+          if(error && error.message === "Report load timed out") break;
+          if(attempt < 2) await sleep_(250 * (attempt+1));
+          if(!reportRequestCurrent_(requestId, session)) return;
+        }
+      }
+      if(!reportRequestCurrent_(requestId, session)) return;
+      console.warn('Report prefill failed:', lastError);
+      showToast('โหลดข้อมูล Report ไม่สำเร็จ กรุณาลอง Refresh อีกครั้ง');
+    }finally{
+      if(reportRequestCurrent_(requestId, session)) setReportPrefillLoading_(false);
     }
+  }
+
+  function refreshReport_(){
+    var session = getReportSession_();
+    if(!session || $('repRefresh').disabled) return;
+    void runReportPrefill_(++REPORT_OPEN_REQUEST_ID, session, true);
   }
 
   function setReportOverlayLoading_(overlayId, loading){
@@ -3699,10 +3759,9 @@
 
   function openReport(place){
     var openRequestId = ++REPORT_OPEN_REQUEST_ID;
-    var cachedConfigAtOpen = readReportConfigCache_(String(place && place.account || '').trim().toUpperCase());
-    var configRefresh = refreshReportConfigCache_(place && place.account);
     REPORT_CTX = place || null;
     REPORT_SESSION = buildReportSession_(place, CURRENT_SHEET);
+    var session = REPORT_SESSION;
     REPORT_PREFILL_ACKED = false;
 
     if(place){
@@ -3715,7 +3774,7 @@
       $('repSub').textContent = '—';
     }
 
-    setReportOverlayLoading_('repOverlay', true);
+    setReportPrefillLoading_(true);
     $('repOverlay').classList.add('show');
     $('repOverlay').setAttribute('aria-hidden','false');
     document.body.classList.add('rep-open');
@@ -3729,36 +3788,14 @@
     var curOk = false;
     try{ curOk = !!curAbs && curAbs.indexOf('about:blank') !== 0 && curAbs.indexOf(targetAbs) === 0; }catch(e){ curOk = false; }
 
-    async function afterFrameReady(){
+    function afterFrameReady(){
+      if(!reportRequestCurrent_(openRequestId, session)) return;
       REPORT_FRAME_READY = true;
       tryTrimReportUI();
       patchReportEmbedStorageOnce();
       attachCopyHistoryHookOnce();
-      clearRestrictedFieldsOnce();
-      // Only a first-ever account load waits for the background cache download.
-      if(!cachedConfigAtOpen) await configRefresh;
-      if(openRequestId !== REPORT_OPEN_REQUEST_ID) return;
-      var win = getReportWin();
-      var payload = buildReportPrefillPayload_(REPORT_CTX);
-      payload.forceConfigRefresh = true;
-      payload.prefillRequestId = openRequestId;
-      var cachedConfig = readReportConfigCache_(String(REPORT_CTX && REPORT_CTX.account || '').trim().toUpperCase());
-      payload.cacheOnly = !!cachedConfig;
-      if(cachedConfig && cachedConfig.version !== null && cachedConfig.version !== undefined){
-        payload.reportConfigVersion = cachedConfig.version;
-      }
-      if(win && typeof win.__PT_APPLY_PREFILL === 'function'){
-        try{
-          await win.__PT_APPLY_PREFILL(payload);
-          if(openRequestId !== REPORT_OPEN_REQUEST_ID) return;
-          REPORT_PREFILL_ACKED = true;
-          setReportOverlayLoading_('repOverlay', false);
-          return;
-        }catch(e){}
-      }
-      if(openRequestId !== REPORT_OPEN_REQUEST_ID) return;
-      postReportPrefillMessage_(payload);
-      startPrefillLoop(payload);
+      unlockReportFields_();
+      void runReportPrefill_(openRequestId, session, false);
     }
 
     if(!curOk){
@@ -3782,12 +3819,17 @@
   }
 
   function closeReport(){
+    ++REPORT_OPEN_REQUEST_ID;
+    $('repRefresh').disabled = false;
+    $('repFrame').inert = true;
+    $('repOverlay').setAttribute('aria-busy', 'false');
     $('repOverlay').classList.remove('show');
     $('repOverlay').setAttribute('aria-hidden','true');
     document.body.classList.remove('rep-open');
     setReportOverlayLoading_('repOverlay', true);
   }
 
+  $('repRefresh').addEventListener('click', refreshReport_);
   $('repClose').addEventListener('click', closeReport);
   $('repOverlay').addEventListener('click', function(ev){
     if(ev.target && ev.target.id === 'repOverlay') closeReport();
@@ -3855,15 +3897,6 @@
         return;
       }
     }catch(e){}
-
-    if(msg.type === 'PT_PREFILL_ACK'){
-      var activeToken = REPORT_SESSION && REPORT_SESSION.token ? String(REPORT_SESSION.token) : '';
-      if(msg.reportToken && activeToken && String(msg.reportToken) !== activeToken) return;
-      if(Number(msg.prefillRequestId) !== REPORT_OPEN_REQUEST_ID) return;
-      REPORT_PREFILL_ACKED = true;
-      setReportOverlayLoading_('repOverlay', false);
-      return;
-    }
 
     if(msg.type === 'PT_REPORT_COPIED'){
       handleReportCopiedMessage_(msg.payload || {});
@@ -3992,7 +4025,7 @@
     return null;
   }
 
-  function clearRestrictedFieldsOnce(){
+  function unlockReportFields_(){
     var doc = getReportDoc();
     var win = getReportWin();
     if(!doc || !win) return;
@@ -4008,110 +4041,7 @@
         el.removeAttribute('disabled');
         el.style.pointerEvents = 'auto';
       }catch(e){}
-      try{
-        el.value = '';
-        el.dispatchEvent(new win.Event('input', { bubbles:true }));
-        el.dispatchEvent(new win.Event('change', { bubbles:true }));
-      }catch(e){}
     });
-  }
-
-  function prefillReportOnce(payload){
-    var place = REPORT_CTX;
-    if(!place) return false;
-
-    var doc = getReportDoc();
-    if(!doc || !doc.body) return false;
-
-    var win = getReportWin();
-    if(!win) return false;
-
-    var acc = (place.account !== undefined && place.account !== null) ? String(place.account) : '';
-    var num = (place.number !== undefined && place.number !== null) ? String(place.number) : '';
-    var nam = (place.account_name !== undefined && place.account_name !== null) ? String(place.account_name) : '';
-    var noted = readPlaceNoted_(place);
-    var fullPayload = payload || buildReportPrefillPayload_(place);
-
-    if(typeof win.__PT_APPLY_PREFILL === 'function'){
-      try{
-        win.__PT_APPLY_PREFILL(fullPayload);
-        return true;
-      }catch(e){}
-    }
-
-    var accEl  = findField(doc, ['account'], ['แอคเคาท์','account']);
-    var numEl  = findField(doc, ['branchCode'], ['เลขสาขา','สาขา','branch','store no','number']);
-    var nameEl = findField(doc, ['branchName'], ['ชื่อสาขา','ชื่อร้าน','store name','account name','ชื่อ']);
-    var areaEl = findField(doc, ['locationArea'], ['สาขาตั้งอยู่บริเวณ','บริเวณ']);
-    var issueEl= findField(doc, ['issue'], ['ปัญหาที่พบ','ปัญหาหน้างาน','issue']);
-    var noteEl = findField(doc, ['note'], ['หมายเหตุ','note']);
-
-    function setVal(el, val){
-      if(!el) return false;
-      try{
-        el.removeAttribute('readonly');
-        el.removeAttribute('disabled');
-        el.style.pointerEvents = 'auto';
-      }catch(e){}
-      try{
-        el.value = val || '';
-        el.dispatchEvent(new win.Event('input', { bubbles:true }));
-        el.dispatchEvent(new win.Event('change', { bubbles:true }));
-      }catch(e){}
-      return true;
-    }
-
-    tryTrimReportUI();
-    patchReportEmbedStorageOnce();
-    attachCopyHistoryHookOnce();
-
-    var okA = setVal(accEl, acc);
-    var okN = setVal(numEl, num);
-    var okS = setVal(nameEl, nam);
-    var okL = setVal(areaEl, noted.locationArea || '');
-    var okI = setVal(issueEl, noted.issue || '');
-    var okT = setVal(noteEl, noted.note || '');
-
-    return !!(okA || okN || okS || okL || okI || okT);
-  }
-
-  function startPrefillLoop(payload){
-    var tries = 0;
-    var maxTries = 50;
-    var interval = 120;
-    var applying = false;
-
-    var t = setInterval(async function(){
-      if(applying) return;
-      tries++;
-      tryTrimReportUI();
-      patchReportEmbedStorageOnce();
-      attachCopyHistoryHookOnce();
-
-      var win = getReportWin();
-      if(win && typeof win.__PT_APPLY_PREFILL === 'function'){
-        applying = true;
-        try{
-          await win.__PT_APPLY_PREFILL(payload);
-          REPORT_PREFILL_ACKED = true;
-          setReportOverlayLoading_('repOverlay', false);
-          clearInterval(t);
-          return;
-        }catch(e){
-          applying = false;
-        }
-      }else if(!REPORT_PREFILL_ACKED && tries <= 12){
-        postReportPrefillMessage_(payload);
-      }
-
-      if(REPORT_PREFILL_ACKED || tries >= maxTries){
-        clearInterval(t);
-        if(!REPORT_PREFILL_ACKED){
-          setReportOverlayLoading_('repOverlay', false);
-          showToast('โหลดข้อมูล Report ไม่สำเร็จ ลองเปิดใหม่อีกครั้ง');
-        }
-      }
-    }, interval);
   }
 
   function attachCopyHistoryHookOnce(){
@@ -4814,7 +4744,7 @@
   }
 
   function updateLocalNotedState_(placeId, notedStr, sheetName){
-    var changed = patchPlaceNotedInArray_(PLACES, placeId, notedStr);
+    var changed = String(sheetName || '') === String(CURRENT_SHEET || '') && patchPlaceNotedInArray_(PLACES, placeId, notedStr);
 
     try{
       var cached = cacheRead_(sheetName);
@@ -4824,7 +4754,7 @@
       }
     }catch(e){}
 
-    if(REPORT_CTX && String(REPORT_CTX.id || '') === String(placeId || '')){
+    if(REPORT_CTX && REPORT_SESSION && REPORT_SESSION.sheetName === String(sheetName || '') && String(REPORT_CTX.id || '') === String(placeId || '')){
       REPORT_CTX.noted = notedStr;
       changed = true;
     }

@@ -1,0 +1,160 @@
+[
+  {
+    "project": "CVS",
+    "test": "apps-script/cvs-phantom-bridge-dev/test/bridge-smoke.cjs",
+    "exit": 0,
+    "last": [
+      "bridge-smoke: ok"
+    ]
+  },
+  {
+    "project": "CVS",
+    "test": "test/7eleven-report-compact.mjs",
+    "exit": 0,
+    "last": [
+      "7-ELEVEN compact Report and PK regression passed"
+    ]
+  },
+  {
+    "project": "CVS",
+    "test": "workers/cvs-phantom-api-dev/test/d1-reconcile-optimization.mjs",
+    "exit": 0,
+    "last": [
+      "d1-reconcile-optimization: ok (no-op, remove, update, insert)"
+    ]
+  },
+  {
+    "project": "CVS",
+    "test": "workers/cvs-phantom-api-dev/test/d1-write-regression.mjs",
+    "exit": 0,
+    "last": [
+      "d1-write-regression: ok"
+    ]
+  },
+  {
+    "project": "CVS",
+    "test": "workers/cvs-phantom-api-dev/test/field-lww-merge.mjs",
+    "exit": 0,
+    "last": [
+      "field-lww-merge: ok (different fields, newer Sheets, newer D1, unverified timestamp)"
+    ]
+  },
+  {
+    "project": "CVS",
+    "test": "workers/cvs-phantom-api-dev/test/hourly-sync-regression.mjs",
+    "exit": 0,
+    "last": [
+      "hourly-sync-regression: ok (no-op, daily force, two-way conflict)"
+    ]
+  },
+  {
+    "project": "CVS",
+    "test": "workers/cvs-phantom-api-dev/test/report-config-lww-sqlite.mjs",
+    "exit": 0,
+    "last": [
+      "report-config-lww-sqlite: PASS (real SQLite bindings, D1->Sheets, Sheets->D1, no-op)",
+      "",
+      "(node:44532) ExperimentalWarning: SQLite is an experimental feature and might change at any time",
+      "(Use `node --trace-warnings ...` to show where the warning was created)"
+    ]
+  },
+  {
+    "project": "CVS",
+    "test": "workers/cvs-phantom-api-dev/test/report-config-lww.mjs",
+    "exit": 0,
+    "last": [
+      "report-config-lww: ok (D1 newer, Sheets newer, equal, ambiguous, legacy)"
+    ]
+  },
+  {
+    "project": "CVS",
+    "test": "workers/cvs-phantom-api-dev/test/sync-cycle-integration.mjs",
+    "exit": 0,
+    "last": [
+      "sync-cycle-integration: ok (scheduled + admin manual + history + no-op)"
+    ]
+  },
+  {
+    "project": "CVS",
+    "test": "workers/cvs-phantom-api-dev/test/worker-smoke.mjs",
+    "exit": 0,
+    "last": [
+      "worker-smoke: ok"
+    ]
+  },
+  {
+    "project": "CVS_SME",
+    "test": "test/7eleven-report-compact.mjs",
+    "exit": 0,
+    "last": [
+      "7-ELEVEN compact Report and PK regression passed"
+    ]
+  },
+  {
+    "project": "CVS_SME",
+    "test": "workers/cvs-sme-api/test/d1-reconcile-optimization.mjs",
+    "exit": 0,
+    "last": [
+      "d1-reconcile-optimization: ok (no-op, remove, update, insert)"
+    ]
+  },
+  {
+    "project": "CVS_SME",
+    "test": "workers/cvs-sme-api/test/d1-write-regression.mjs",
+    "exit": 0,
+    "last": [
+      "d1-write-regression: ok"
+    ]
+  },
+  {
+    "project": "CVS_SME",
+    "test": "workers/cvs-sme-api/test/field-lww-merge.mjs",
+    "exit": 0,
+    "last": [
+      "field-lww-merge: ok (different fields, newer Sheets, newer D1, unverified timestamp)"
+    ]
+  },
+  {
+    "project": "CVS_SME",
+    "test": "workers/cvs-sme-api/test/hourly-sync-regression.mjs",
+    "exit": 0,
+    "last": [
+      "hourly-sync-regression: ok (no-op, daily force, two-way conflict)"
+    ]
+  },
+  {
+    "project": "CVS_SME",
+    "test": "workers/cvs-sme-api/test/report-config-lww-sqlite.mjs",
+    "exit": 0,
+    "last": [
+      "report-config-lww-sqlite: PASS (real SQLite bindings, D1->Sheets, Sheets->D1, no-op)",
+      "",
+      "(node:43092) ExperimentalWarning: SQLite is an experimental feature and might change at any time",
+      "(Use `node --trace-warnings ...` to show where the warning was created)"
+    ]
+  },
+  {
+    "project": "CVS_SME",
+    "test": "workers/cvs-sme-api/test/report-config-lww.mjs",
+    "exit": 0,
+    "last": [
+      "report-config-lww: ok (D1 newer, Sheets newer, equal, ambiguous, legacy)"
+    ]
+  },
+  {
+    "project": "CVS_SME",
+    "test": "workers/cvs-sme-api/test/sync-cycle-integration.mjs",
+    "exit": 0,
+    "last": [
+      "sync-cycle-integration: ok (scheduled + admin manual + history + no-op)"
+    ]
+  },
+  {
+    "project": "CVS_SME",
+    "test": "workers/cvs-sme-api/test/worker-smoke.mjs",
+    "exit": 0,
+    "last": [
+      "worker-smoke: ok"
+    ]
+  }
+]
