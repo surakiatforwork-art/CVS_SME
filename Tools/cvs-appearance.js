@@ -11,7 +11,7 @@
   root.dataset.cvsTheme=mode==='system'?(media.matches?'dark':'light'):mode;
   root.dataset.cvsPreference=mode;
   const themeMeta=document.querySelector('meta[name="theme-color"]');
-  if(themeMeta)themeMeta.content=root.dataset.cvsTheme==='dark'?'#17211f':'#ffffff';
+  if(themeMeta)themeMeta.content=root.dataset.cvsTheme==='dark'?'#143c34':'#cbece2';
   document.querySelectorAll('[data-cvs-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.cvsMode===mode)));
  }
  function setMode(value){
@@ -73,17 +73,20 @@
   '#btnMenu':'menu','#btnResetAll':'trash','#btnRefresh':'refresh','#tabList':'list','#tabMap':'map',
   '.a-nav':'navigation','.a-report':'file','.a-done':'check','.item .name':'store',
   '.map-nav':'navigation','.map-report':'file','.map-done':'check','.map-edit-route':'route','.map-edit-location':'pin','.map-copy-store':'copy',
-  '#fitPill':'layers','#mePill':'navigation','#gpsPill':'pin'
+  '#gpsPill':'pin'
  };
  const iconOnly=new Set(['#btnMenu','#btnResetAll','#btnRefresh','.map-copy-store']);
- const generic='header .title,header .sheetbtn,header .sheetsearch,header .search,.sb-title,.sb-ico,.rep-title,.set-title,.map-history-fab,.map-popup-body > div[style],.leaflet-popup-content,.item .sub,.center > div,.toast,.sheetitem > span,.label,.skuLegend,.mini,.badge,.pill,.histActions button,#btnResetForm,#btnHistorySummary,#btnSummary,.summaryTopicLabel,.fabSymbol,.dragHandle,.itemTitle,.reorderLabel,.status,.camToggleKnob,#camToggleKnob';
+ const generic='header .title,header .sheetbtn,header .sheetsearch,header .search,.sb-title,.sb-ico,.rep-title,.set-title,.map-popup-body > div[style],.leaflet-popup-content,.item .sub,.center > div,.toast,.sheetitem > span,.label,.skuLegend,.mini,.badge,.pill,.histActions button,#btnResetForm,#btnHistorySummary,#btnSummary,.summaryTopicLabel,.fabSymbol,.dragHandle,.itemTitle,.reorderLabel,.status,.camToggleKnob,#camToggleKnob';
  const glyphs=new Map(Object.entries({'📍':'pin','🔎':'search','🔍':'search','🗂':'folder','🛣':'route','🧾':'file','🧰':'tools','⚙':'settings','📷':'camera','📸':'camera','🗓':'calendar','📅':'calendar','✅':'check','✔':'check','✓':'check','❌':'close','⛔':'ban','⚠':'warning','❗':'warning','⭐':'star','🪧':'promo','📋':'copy','🗑':'trash','♻':'refresh','⏳':'clock','☀':'sun','🎉':'check','🚫':'ban','↕':'sort','▾':'chevron','⋮':'more','☰':'menu','⟳':'refresh','⧉':'copy','≡':'grip'}));
  const glyphPattern=new RegExp([...glyphs.keys()].map(x=>x.replace(/[.*+?^$${}()|[\]\\]/g,'\\$&')).join('|')+'(?:\\uFE0F)?','gu');
  function renderGlyphs(el){
   for(const node of [...el.childNodes]){
    if(node.nodeType!==3)continue;
    const text=node.nodeValue;
-   const matches=[...text.matchAll(glyphPattern)];
+   // Report markers are part of the visual vocabulary of the copied report.
+   // Preserve the actual emoji rather than replacing them with UI-only SVGs.
+   const report=root.dataset.cvsView==='report';
+   const matches=[...text.matchAll(glyphPattern)].filter(m=>!report||!['⭐','❌','✅','✔'].includes(m[0].replace(/\uFE0F/g,'')));
    if(!matches.length)continue;
    const frag=document.createDocumentFragment();let start=0;
    for(const m of matches){frag.append(text.slice(start,m.index),svg(glyphs.get(m[0].replace(/\uFE0F/g,''))));start=m.index+m[0].length;}
@@ -114,8 +117,10 @@
   for(const el of select('#titleStats'))renderStats(el);
   for(const [sel,name] of Object.entries(fixed))for(const el of select(sel))addFixed(el,sel,name);
   for(const el of select(generic))renderGlyphs(el);
-  for(const el of select('select.skuFlag option[value="focus"],#defaultFlag option[value="focus"]'))if(el.textContent!=='★')el.textContent='★';
-  for(const el of select('select.skuFlag option[value="skip"],#defaultFlag option[value="skip"]'))if(el.textContent!=='×')el.textContent='×';
+  for(const el of select('select.skuFlag option[value="focus"]'))if(el.textContent!=='⭐')el.textContent='⭐';
+  for(const el of select('#defaultFlag option[value="focus"]'))if(el.textContent!=='★')el.textContent='★';
+  for(const el of select('select.skuFlag option[value="skip"]'))if(el.textContent!=='❌')el.textContent='❌';
+  for(const el of select('#defaultFlag option[value="skip"]'))if(el.textContent!=='×')el.textContent='×';
  }
  function init(){
   document.querySelectorAll('[data-cvs-mode]').forEach(b=>{

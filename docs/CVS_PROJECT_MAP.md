@@ -134,3 +134,9 @@ flowchart TD
 - Vector UI icons are locally rendered; outgoing LINE report text and saved data values are not converted. Compact map header remains 25% on mobile; Leaflet tile appearance uses a local CSS filter in dark mode, without changing the tile provider.
 - Unslop design guidance: Damir Sokolovsky, https://github.com/heydamir/unslop (CC BY 4.0).
 - Test: node test/appearance-browser.mjs with Playwright installed or PLAYWRIGHT_PATH configured. Fixture tests theme persistence, iframe sync, system changes, SVG rendering, dynamic stats, and mobile map dimensions. No live production or physical-device test in this pass.
+
+### Theme and map FAB refinement
+- Brand-tinted headers and store cards, semantic remaining/visited stats, and solid accent primary controls in both themes.
+- Map controls are a right-aligned vertical stack: fitPill, mePill, mapHistoryFab; all use original event bindings, static SVG icons and theme tokens. GPS request/status remains in the map toolbar. On mobile with an open marker popup, labels collapse to 44px icon buttons; history retains its primary accent. The main header remains 25% of the mobile viewport.
+- Report SKU focus/skip options and report text examples retain literal emoji. UI-only icons elsewhere remain SVG; copied report text, saved IDs, and Prefill/Refresh logic are unchanged.
+- Appearance browser regression now checks both themes across six viewport sizes, FAB ordering, bounds and original handler wiring with spies, and literal report emoji in the real iframe, including regenerated rows.
