@@ -930,7 +930,7 @@ async function runSyncCycle(env, trigger = "scheduled", force = false) {
         throw new Error(inbound?.error || "SHEET_PULL_FAILED");
       }
       let visitExpiry = null;
-      if (trigger === "scheduled" && ["DRY_RUN","ON"].includes(env.VISIT_EXPIRY_MODE)) {
+      if (["scheduled","manual"].includes(trigger) && ["DRY_RUN","ON"].includes(env.VISIT_EXPIRY_MODE)) {
         try {
           visitExpiry = env.VISIT_EXPIRY_MODE==="ON"
             ? await queueExpiredVisits(env,new Date(),hashVersion,inbound.visitExpiryBatchVersion===1)

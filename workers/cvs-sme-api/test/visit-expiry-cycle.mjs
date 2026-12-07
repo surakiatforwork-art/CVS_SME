@@ -40,11 +40,32 @@ async function cycle(){
  let waiting;await worker.scheduled({scheduledTime:Date.parse("2026-12-10T02:00:00Z")},env,{waitUntil(p){waiting=p}});
  const res=await waiting;assert.equal(res.ok,true,JSON.stringify(res));return res;
 }
+async function manual(token,force=true,expect=200){
+ const response=await worker.fetch(new Request("https://api.test/internal/sync",{
+  method:"POST",headers:{"content-type":"application/json",authorization:"Bearer "+token},
+  body:JSON.stringify({force})
+ }),env,{waitUntil(){}});
+ const body=await response.json();assert.equal(response.status,expect,JSON.stringify(body));return body;
+}
 try{
- const r=await cycle();
+ const login=await worker.fetch(new Request("https://api.test/auth/login",{
+   method:"POST",headers:{"content-type":"application/json"},
+   body:JSON.stringify({code:"test-only-admin"})
+ }),env,{waitUntil(){}});
+ assert.equal(login.status,200);
+ const token=(await login.json()).token;
+ assert.ok(token);
+ // Existing endpoint remains admin-only.
+ assert.equal((await manual("fixture-service-token",true,403)).error,"ADMIN_REQUIRED");
+ // A second click cannot enter while the existing sync lease is held.
+ db.prepare("UPDATE sync_leases SET owner='fixture-lock',lease_until='9999-12-31T23:59:59.000Z' WHERE name='sync-cycle'").run();
+ assert.equal((await manual(token,true,409)).error,"SYNC_ALREADY_RUNNING");
+ db.prepare("UPDATE sync_leases SET owner='',lease_until='1970-01-01T00:00:00.000Z' WHERE name='sync-cycle'").run();
+ const r=await manual(token);
  assert.equal(r.visitExpiry.deferred,"BRIDGE_NOT_READY");assert.equal(expiryCount,0);
  capable=true;
- const r2=await cycle();
+ const r2=await manual(token);
+ assert.equal(r2.trigger,"manual");
  assert.equal(r2.visitExpiry.queued,2,JSON.stringify(r2));assert.equal(r2.outbound.processed,2);
  assert.equal(expiryCount,1);assert.equal(r2.pending,0);
  const rows=db.prepare("SELECT * FROM stores ORDER BY team_id,store_id").all();
@@ -55,17 +76,17 @@ try{
  // snapshot. A stale Sheet reversal must block further automatic writes.
  env.VISIT_EXPIRY_PILOT_BUDGET="CONTINUOUS";
  teams[0].stores[0].visited=true;
- const stale=await cycle();
+ const stale=await manual(token);
  assert.equal(stale.visitExpiry.deferred,"PREVIOUS_BATCH_UNVERIFIED",JSON.stringify(stale));
  assert.equal(stale.visitExpiry.previousBatch,2);
  assert.equal(stale.visitExpiry.verified,1);
  assert.equal(expiryCount,1);
  teams[0].stores[0].visited=false;
- const restored=await cycle();
+ const restored=await manual(token);
  assert.equal(restored.visitExpiry.verified,2);
  assert.equal(restored.visitExpiry.queued,0);
  const before=JSON.stringify(db.prepare("SELECT * FROM stores ORDER BY team_id,store_id").all());
- const r3=await cycle();assert.equal(r3.visitExpiry.queued,0);assert.equal(expiryCount,1);
+ const r3=await manual(token);assert.equal(r3.visitExpiry.queued,0);assert.equal(expiryCount,1);
  assert.equal(JSON.stringify(db.prepare("SELECT * FROM stores ORDER BY team_id,store_id").all()),before);
  // Verify the real public API can revisit an expired store and the normal
  // outbox projects it using the new reset version. No real data/network used.
@@ -91,5 +112,14 @@ try{
  assert.equal(revisited.noted,"do not change");
  const r5=await cycle();assert.equal(r5.visitExpiry.queued,0);
  assert.equal(expiryCount,1);
- console.log("visit-expiry-cycle PASS: scheduled reset, next-hour reconciliation, real fixture API revisit/idempotency, normal projection, counters, no unrelated store writes");
+ // Forced manual Sync must not override the backend feature switch/scope.
+ env.VISIT_EXPIRY_MODE="OFF";
+ assert.equal((await manual(token)).visitExpiry,undefined);
+ env.VISIT_EXPIRY_MODE="ON";env.VISIT_EXPIRY_TEAM="OTHER_FIXTURE";
+ assert.equal((await manual(token)).visitExpiry,undefined);
+ assert.equal(expiryCount,1);
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE event_type='visit_expired'").get().n,2);
+ assert.equal(db.prepare("SELECT visited FROM stores WHERE team_id='OTHER_FIXTURE' AND store_id='01'").get().visited,1);
+
+ console.log("visit-expiry-cycle PASS: admin forced reset, auth/lease, repeat clicks, OFF/scope, scheduled reconciliation, real fixture API revisit/idempotency, normal projection, counters, no unrelated store writes");
 }finally{globalThis.fetch=original;db.close();}
