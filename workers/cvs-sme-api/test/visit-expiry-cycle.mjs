@@ -57,10 +57,20 @@ try{
  assert.ok(token);
  // Existing endpoint remains admin-only.
  assert.equal((await manual("fixture-service-token",true,403)).error,"ADMIN_REQUIRED");
+ // Read-only history exposes the actual lock, not stale running rows.
+ const history=async(credential,expected=200)=>{
+  const response=await worker.fetch(new Request("https://api.test/internal/sync-history",{headers:{authorization:"Bearer "+credential}}),env,{waitUntil(){}});
+  assert.equal(response.status,expected);
+  return response.json();
+ };
+ assert.equal((await history("fixture-service-token",403)).error,"ADMIN_REQUIRED");
+ assert.equal((await history(token)).syncState.active,false);
  // A second click cannot enter while the existing sync lease is held.
  db.prepare("UPDATE sync_leases SET owner='fixture-lock',lease_until='9999-12-31T23:59:59.000Z' WHERE name='sync-cycle'").run();
  assert.equal((await manual(token,true,409)).error,"SYNC_ALREADY_RUNNING");
+ assert.equal((await history(token)).syncState.active,true);
  db.prepare("UPDATE sync_leases SET owner='',lease_until='1970-01-01T00:00:00.000Z' WHERE name='sync-cycle'").run();
+ assert.equal((await history(token)).syncState.active,false);
  const r=await manual(token);
  assert.equal(r.visitExpiry.deferred,"BRIDGE_NOT_READY");assert.equal(expiryCount,0);
  capable=true;
@@ -106,11 +116,12 @@ try{
  const updated=await api(path);assert.equal(updated.visited,3);assert.equal(updated.remaining,1);
  const r4=await cycle();
  assert.equal(r4.visitExpiry.queued,0);assert.equal(r4.outbound.processed,1);
+ assert.equal(r4.visitExpiry.deferred,"OUTBOX_BUSY");assert.equal(r4.pending,0);
  assert.equal(teams[0].stores[0].visited,true);assert.equal(teams[0].stores[0].lastVisitedDate,date(0));
  const revisited=db.prepare("SELECT * FROM stores WHERE team_id='CVSE20' AND store_id='01'").get();
  assert.equal(revisited.visited,1);assert.equal(revisited.visit_version,revisited.sheet_visit_version);
  assert.equal(revisited.noted,"do not change");
- const r5=await cycle();assert.equal(r5.visitExpiry.queued,0);
+ const r5=await cycle();assert.equal(r5.visitExpiry.queued,0);assert.equal(r5.visitExpiry.eligible,0);assert.equal(r5.visitExpiry.deferred,undefined);
  assert.equal(expiryCount,1);
  // Forced manual Sync must not override the backend feature switch/scope.
  env.VISIT_EXPIRY_MODE="OFF";

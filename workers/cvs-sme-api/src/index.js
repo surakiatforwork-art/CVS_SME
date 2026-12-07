@@ -82,7 +82,11 @@ export default {
         const {results: conflicts = []} = await env.DB.prepare(
           "SELECT id,action,team_id,store_id,account,last_error,updated_at FROM sync_outbox WHERE status='dead' ORDER BY id DESC LIMIT 25"
         ).all();
-        return withCors(json({ok:true,runs,conflicts}), request, env);
+        const lease = await env.DB.prepare(
+          "SELECT lease_until FROM sync_leases WHERE name='sync-cycle'"
+        ).first();
+        const leaseUntil=String(lease?.lease_until || "");
+        return withCors(json({ok:true,runs,conflicts,syncState:{active:leaseUntil>new Date().toISOString(),leaseUntil}}), request, env);
       }
 
       if (request.method === "POST" && url.pathname === "/internal/pull-sheet") {
@@ -969,7 +973,7 @@ async function runSyncCycle(env, trigger = "scheduled", force = false) {
           conflicts:Number(inbound.conflicts || 0),
           lwwResolved:Number(inbound.lwwResolved || 0),
         },outbound:{processed:Number(outbound.processed || 0)},
-        pending:Number(counts.pending || 0)+Number(counts.error || 0),
+        pending:Number(counts.pending || 0)+Number(counts.error || 0)+Number(counts.processing || 0),
         conflicts:Number(counts.dead || 0),
         reportConfigLww,
         ...(visitExpiry ? {visitExpiry} : {}),

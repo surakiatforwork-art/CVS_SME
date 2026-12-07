@@ -4948,7 +4948,7 @@
 
   async function loadPlaces(opts){
     opts = opts || {};
-    await doLoadPlaces_(opts);
+    return await doLoadPlaces_(opts);
   }
 
   async function doLoadPlaces_(opts){
@@ -4968,20 +4968,20 @@
 
     try{
       var res = await apiGetPlaces(sheetAtCall);
-      if(sheetAtCall !== (CURRENT_SHEET || '')) return;
+      if(sheetAtCall !== (CURRENT_SHEET || '')) return false;
 
       if(!res || !res.ok){
         console.error('getPlaces failed:', res);
         if(usedCache || (PLACES && PLACES.length)){
           $('badgeText').textContent = 'ใช้ข้อมูลที่บันทึกไว้';
-          return;
+          return false;
         }
         $('badgeText').textContent = 'ผิดพลาด';
         $('list').innerHTML =
           '<div class="center">โหลดไม่สำเร็จ<br><span class="warn">' +
           escapeHtml(res && res.message ? res.message : 'ไม่ทราบสาเหตุ') +
           '</span></div>';
-        return;
+        return false;
       }
 
       res = applyNotedOutboxToResult_(applyVisitOutboxToResult_(res, sheetAtCall), sheetAtCall);
@@ -4998,17 +4998,19 @@
 
       renderList();
       if(map) renderMap();
+      return true;
     }catch(err){
-      if(sheetAtCall !== (CURRENT_SHEET || '')) return;
+      if(sheetAtCall !== (CURRENT_SHEET || '')) return false;
       console.error(err);
       if(usedCache || (PLACES && PLACES.length)){
         $('badgeText').textContent = 'ใช้ข้อมูลที่บันทึกไว้';
-        return;
+        return false;
       }
       $('badgeText').textContent = 'ผิดพลาด';
       $('list').innerHTML =
         '<div class="center">โหลดไม่สำเร็จ<br><span class="warn">' + escapeHtml(err && err.message ? err.message : String(err)) + '</span></div>';
     }
+    return false;
   }
 
   function applyOptimisticVisited_(placeId){
@@ -5371,15 +5373,30 @@
 
   // A successful Admin batch changes persisted state, not local visit drafts.
   var ADMIN_EXPIRY_SIGNAL_SEEN_ = '';
+  var ADMIN_EXPIRY_REFRESH_WAIT_ = null;
   function refreshAfterAdminExpiry_(){
     var signal;
     try{signal=JSON.parse(localStorage.getItem('PT_CVS_ADMIN_EXPIRY_SYNC_V1')||'null');}catch(e){return;}
     if(!signal || (signal.teamId!=='ALL' && signal.teamId!==String(CURRENT_SHEET||'')) || !signal.nonce ||
        signal.nonce===ADMIN_EXPIRY_SIGNAL_SEEN_ || PENDING.size ||
        document.visibilityState==='hidden' || navigator.onLine===false)return;
-    if(AUTO_REFRESH_PROMISE || REFRESH_PROMISE)return;
+    var active=REFRESH_PROMISE || AUTO_REFRESH_PROMISE;
+    if(active){
+      if(!ADMIN_EXPIRY_REFRESH_WAIT_){
+        ADMIN_EXPIRY_REFRESH_WAIT_=active;
+        var retry=function(){
+          ADMIN_EXPIRY_REFRESH_WAIT_=null;
+          refreshAfterAdminExpiry_();
+        };
+        active.then(retry,retry);
+      }
+      return;
+    }
+    var sheet=String(CURRENT_SHEET||'');
     var refresh=autoRefreshPlaces_();
-    if(refresh)ADMIN_EXPIRY_SIGNAL_SEEN_=signal.nonce;
+    if(refresh)refresh.then(function(ok){
+      if(ok!==false && sheet===String(CURRENT_SHEET||''))ADMIN_EXPIRY_SIGNAL_SEEN_=signal.nonce;
+    },function(){});
   }
 
   function setPage(page){
@@ -5460,7 +5477,7 @@
   document.addEventListener('visibilitychange', function(){
     if(document.visibilityState === 'visible'){ refreshAfterAdminExpiry_(); autoRefreshPlaces_(); }
   });
-  setInterval(function(){ autoRefreshPlaces_(); }, 60000);
+  setInterval(function(){ refreshAfterAdminExpiry_(); autoRefreshPlaces_(); }, 60000);
 
   window.addEventListener('keydown', function(e){
     if(e.key === 'Escape'){
