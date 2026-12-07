@@ -19,6 +19,7 @@ function doGet() {
     ok: true,
     service: 'cvs-sme-bridge',
     visitExpiryBatchVersion:1,
+    fieldReconcileVersion:1,
     configured: !!(p.getProperty('SPREADSHEET_ID') && p.getProperty('BRIDGE_SECRET')),
   });
 }
@@ -114,6 +115,7 @@ function dispatch_(action, p, requestId) {
     case 'markVisited': return markVisited_(p.sheet, p.id, p.baseVersion);
     case 'resetVisitedAll': return resetVisitedAll_(p.sheet);
     case 'expireVisitsBatch': return expireVisitsBatch_(p.sheet, p.targets);
+    case 'projectCanonicalFields': return projectCanonicalFields_(p.sheet,p.targets);
     case 'saveNoted': return saveNoted_(p.sheet, p.id, p.noted, p.baseVersion);
     case 'updateRoute': return updateRoute_(p.sheet, p.id, p.route, p.baseVersion);
     case 'updateLocation': return updateLocation_(p.sheet, p.id, p.lat, p.lng, p.baseVersion);
@@ -127,7 +129,7 @@ function dispatch_(action, p, requestId) {
 
 function isMutation_(action) {
   return ['markVisited','resetVisitedAll','saveNoted','updateRoute','updateLocation',
-    'saveReportConfigBulk','expireVisitsBatch'].indexOf(action) !== -1;
+    'saveReportConfigBulk','expireVisitsBatch','projectCanonicalFields'].indexOf(action) !== -1;
 }
 
 function withLock_(fn) {
@@ -398,6 +400,69 @@ function expireVisitsBatch_(sheetName, targets) {
   return {ok:true,results};
 }
 
+// Exact-value projection for the canonical D1 fields and verified LWW winners.
+// No public action, no bulk reset, no calculated visit date. Each result is
+// checked against actual cell readback while the signed mutation lock is held.
+function fieldReconcileReady_(s){
+ const m=headerMap_(s);
+ return !!(pick_(m,['noted'])&&pick_(m,['visited','visit','done'])&&
+   pick_(m,['lastvisiteddate','last_visited_date','visited_date','last_visit_date'])&&
+   pick_(m,['route','rount','route_no','route_number','routeno','รูท','เส้นทาง'])&&
+   pick_(m,['location','latlng','lat_lng']));
+}
+function projectCanonicalFields_(sheetName,targets){
+ if(!['CVSE25', 'CVSE20', 'CVSE19', 'CVSE21', 'CVSE22', 'CVSE23', 'CVSE26', 'CVSE27', 'CVSE29', 'CVSE30', 'CVSE24', 'CVSE28'].includes(sheetName)||!Array.isArray(targets)||targets.length<1||targets.length>5)return {ok:false,error:'FIELD_POLICY_SCOPE_REJECTED'};
+ const s=sheet_(sheetName),m=headerMap_(s);
+ if(!fieldReconcileReady_(s))return {ok:false,error:'FIELD_POLICY_SCHEMA_MISSING'};
+ const cId=must_(m,['list','id']),cVisited=must_(m,['visited','visit','done']),cLast=must_(m,['lastvisiteddate','last_visited_date','visited_date','last_visit_date']);
+ const columns={noted:must_(m,['noted']),route:must_(m,['route','rount','route_no','route_number','routeno','รูท','เส้นทาง']),location:must_(m,['location','latlng','lat_lng'])};
+ const canonical=(f,v)=>f==='visit'?v.visited+'|'+v.date:v;
+ const seen=new Set();
+ for(const t of targets){
+  if(!t||typeof t.id!=='string'||!t.id||!['noted','visit','route','location'].includes(t.field)||seen.has(t.id+'|'+t.field)||
+    typeof t.baseVersion!=='string'||!/^[A-Za-z0-9_-]{32}$/.test(t.baseVersion))return {ok:false,error:'FIELD_POLICY_INVALID_TARGET'};
+  const v=t.value;
+  if(t.field==='visit'){
+   if(!v||![0,1].includes(v.visited)||typeof v.date!=='string'||(v.visited===1&&!v.date))return {ok:false,error:'FIELD_POLICY_INVALID_VISIT'};
+   if(v.date){
+    const ms=/^\d{4}-\d{2}-\d{2}$/.test(v.date)?Date.parse(v.date+'T00:00:00Z'):NaN;
+    if(!isFinite(ms)||new Date(ms).toISOString().slice(0,10)!==v.date)return {ok:false,error:'FIELD_POLICY_INVALID_VISIT'};
+   }
+  }else if(typeof v!=='string'||v!==v.trim()||v.startsWith('=')||v.length>45000)return {ok:false,error:'FIELD_POLICY_INVALID_VALUE'};
+  if(t.targetVersion!==digestKey_(canonical(t.field,v)))return {ok:false,error:'FIELD_POLICY_INVALID_VERSION'};
+  seen.add(t.id+'|'+t.field);
+ }
+ const n=Math.max(0,s.getLastRow()-BRIDGE.DATA_START_ROW+1);
+ const ids=n?s.getRange(BRIDGE.DATA_START_ROW,cId,n,1).getValues():[];
+ const rows=new Map();ids.forEach((v,i)=>{const id=str_(v[0]);rows.set(id,rows.has(id)?null:i+BRIDGE.DATA_START_ROW);});
+ const results=[];let touched=false;
+ for(const t of targets){
+  const row=rows.get(t.id),f=t.field;
+  if(!row||str_(s.getRange(row,cId).getValue())!==t.id){results.push({id:t.id,field:f,status:'missing'});continue;}
+  const cells=f==='visit'?[s.getRange(row,cVisited),s.getRange(row,cLast)]:[s.getRange(row,columns[f])];
+  const read=()=>{
+   const value=f==='visit'?{visited:visited_(cells[0].getValue())?1:0,date:ymd_(cells[1].getValue())}:f==='location'?canonicalLocationRaw_(cells[0].getValue()):str_(cells[0].getValue());
+   return {value,version:digestKey_(canonical(f,value))};
+  };
+  let current=read();
+  if(current.version===t.targetVersion){results.push({id:t.id,field:f,status:'already',...current});touched=true;continue;}
+  if(current.version!==t.baseVersion||cells.some(c=>c.getFormula())||str_(s.getRange(row,cId).getValue())!==t.id){results.push({id:t.id,field:f,status:'conflict',...current});continue;}
+  if(f==='visit'){
+   if(current.value.date!==t.value.date)cells[1].setValue(t.value.date);
+   if(current.value.visited!==t.value.visited)cells[0].setValue(t.value.visited);
+  }else cells[0].setValue(t.value);
+  SpreadsheetApp.flush();current=read();
+  if(str_(s.getRange(row,cId).getValue())!==t.id||current.version!==t.targetVersion){
+   results.push({id:t.id,field:f,status:'conflict',...current});continue;
+  }
+  const time=Date.parse(String(t.changedAt||''));
+  recordFieldTime_(sheetName,t.id,f,current.version,isFinite(time)&&time>0&&time<=Date.now()+60000?new Date(time).toISOString():new Date().toISOString());
+  touched=true;results.push({id:t.id,field:f,status:'applied',...current});
+ }
+ if(touched)bumpRev_(sheetName);
+ return {ok:true,results};
+}
+
 function resetVisitedAll_(sheetName) {
   const s = sheet_(sheetName), m = headerMap_(s);
   const cVisited = must_(m,['visited','visit','done']);
@@ -595,6 +660,7 @@ function buildFreshSheetSnapshot_() {
     .map(s => ({
       teamId:s.getName(),
       name:s.getName(),
+      fieldReconcileReady:fieldReconcileReady_(s),
       stores:freshStoresForSnapshot_(s).map(store=>({
         ...store,fieldMeta:fieldTimes[s.getName()+'|'+store.id]||{}
       }))
@@ -602,6 +668,7 @@ function buildFreshSheetSnapshot_() {
   return {
     complete:true,
     visitExpiryBatchVersion:1,
+    fieldReconcileVersion:1,
     generatedAt:new Date().toISOString(),
     teams:teams,
     reportConfigSets:freshReportConfigSetsForSnapshot_()
@@ -708,7 +775,7 @@ function cleanupIdempotencyProps_(props, nowMs) {
 function runMutation_(action, params, requestId) {
   return withLock_(() => {
     // Expiry retries are conditional per row, not a cached whole-batch receipt.
-    if(action==='expireVisitsBatch')return dispatch_(action,params,requestId);
+    if(action==='expireVisitsBatch'||action==='projectCanonicalFields')return dispatch_(action,params,requestId);
     const props = PropertiesService.getScriptProperties();
     cleanupIdempotencyProps_(props, Date.now());
     const key = 'IDEMP_' + digestKey_(requestId);

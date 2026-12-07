@@ -46,7 +46,7 @@ function fixture({sourceNewer=false,equal=false}={}){
   return {db,DB,d1Items,sheetItems,sourceNewer,equal};
 }
 
-async function run(f){
+async function run(f,policy=false){
   const original=globalThis.fetch;
   globalThis.fetch=async(_,opts)=>{
     const input=JSON.parse(opts.body);
@@ -55,7 +55,7 @@ async function run(f){
   };
   try{
     const result=await reconcileReportConfigConflicts({
-      DB:f.DB,BRIDGE_URL:"https://example.test",BRIDGE_SECRET:"local-test-secret",
+      DB:f.DB,...(policy?{FIELD_CONFLICT_POLICY:"D1_AUTHORITY_V2"}:{}),BRIDGE_URL:"https://example.test",BRIDGE_SECRET:"local-test-secret",
     });
     return result;
   }finally{globalThis.fetch=original;}
@@ -86,3 +86,23 @@ async function run(f){
   f.db.close();
 }
 console.log("report-config-lww-sqlite: PASS (real SQLite bindings, D1->Sheets, Sheets->D1, no-op)");
+
+for(const sourceNewer of [false,true]){
+ const f=fixture({sourceNewer});
+ f.db.prepare("UPDATE sync_outbox SET payload_json=?,created_at=?").run(JSON.stringify({targetVersion:ver(f.d1Items)}),sourceNewer?old:latest);
+ const result=await run(f,true);
+ assert.equal(result.resolved,1);
+ assert.equal(result.unresolved,0);
+ if(sourceNewer)assert.equal(f.db.prepare("SELECT version FROM report_config_sets").get().version,ver(f.sheetItems));
+ else assert.equal(f.db.prepare("SELECT status FROM sync_outbox ORDER BY id DESC LIMIT 1").get().status,"pending");
+ f.db.close();
+}
+{
+ const f=fixture();
+ const result=await run(f,true);
+ assert.equal(result.resolved,0);
+ assert.equal(result.unresolved,1);
+ assert.equal(f.db.prepare("SELECT status FROM sync_outbox").get().status,"dead");
+ f.db.close();
+}
+console.log("V2 report config evidence PASS");

@@ -1,5 +1,6 @@
 import { observeVisitExpiry, expiryPolicy } from "./visit-expiry.js";
 import { queueExpiredVisits, projectExpiryPrefix, AUTO_ACTION } from "./visit-expiry-write.js";
+import { policyEnabled, assertReconcileSnapshot, reconcileFields } from "./field-reconcile.js";
 
 const JSON_HEADERS = {
   "content-type": "application/json; charset=utf-8",
@@ -866,6 +867,19 @@ async function reconcileReportConfigConflicts(env) {
     const sheetTimes=sheetItems.map(i=>Date.parse(String(i.updatedAt||"")))
       .filter(t=>Number.isFinite(t)&&t>0&&t<=Date.now()+60000);
     const sheetTime=sheetTimes.length?Math.max(...sheetTimes):NaN;
+    if(policyEnabled(env)){
+      let localItems;
+      try{localItems=JSON.parse(row.items_json||"[]");}catch{unresolved++;continue;}
+      const keys=items=>items.map(i=>String(i.kind)+"|"+String(i.id)).sort().join("\n");
+      const evidence=await env.DB.prepare(
+        "SELECT created_at FROM sync_outbox WHERE account=? AND action='saveReportConfigBulk' AND status IN ('dead','pending','error') AND json_extract(payload_json,'$.targetVersion')=? ORDER BY id DESC LIMIT 1"
+      ).bind(row.account,baseVersion).first();
+      const localTime=Date.parse(String(evidence?.created_at||""));
+      if(!Array.isArray(localItems)||!sheetItems.length||sheetTimes.length!==sheetItems.length||
+         keys(localItems)!==keys(sheetItems)||!Number.isFinite(localTime)||localTime!==d1Time||d1Time>Date.now()+60000){
+        unresolved++;continue;
+      }
+    }
     if(!Number.isFinite(d1Time)||!Number.isFinite(sheetTime)||d1Time===sheetTime) {
       unresolved++;continue;
     }
@@ -929,7 +943,7 @@ async function runSyncCycle(env, trigger = "scheduled", force = false) {
     ).bind(runId,trigger,nowIso).run();
     try {
       // Read upstream first; conflicting Sheet edits are marked before any outbound writes.
-      const inbound = await pullFreshSheetSnapshot(env, force);
+      const inbound = await pullFreshSheetSnapshot(env, force, true);
       if (!inbound || inbound.ok !== true) {
         throw new Error(inbound?.error || "SHEET_PULL_FAILED");
       }
@@ -945,6 +959,10 @@ async function runSyncCycle(env, trigger = "scheduled", force = false) {
           console.warn("Visit expiry observation failed");
         }
       }
+      // V2 projects durable current D1 state rather than historical payload.
+      const fieldPolicy=policyEnabled(env)
+        ? await reconcileFields(env,inbound.fieldPolicySnapshot,bridgeCall,hashVersion)
+        : null;
       const fixedBefore = await reconcileReportConfigConflicts(env);
       // Bound bridge calls (including redirects and readback) to fit free-tier subrequest limits.
       const outbound = await processOutbox(env, 3, trigger === "manual");
@@ -965,6 +983,11 @@ async function runSyncCycle(env, trigger = "scheduled", force = false) {
         "SELECT status,COUNT(*) AS n FROM sync_outbox WHERE status!='done' GROUP BY status"
       ).all();
       const counts = Object.fromEntries(statuses.map(row=>[row.status,Number(row.n)]));
+      if(fieldPolicy){
+        const pending=await env.DB.prepare("SELECT COUNT(*) AS n FROM sync_outbox WHERE status IN ('pending','error','processing') AND action IN ('saveNoted','markVisited','resetVisitedAll','expireVisit','updateRoute','updateLocation')").first();
+        fieldPolicy.managedPending=Number(pending?.n||0);
+        fieldPolicy.unmanagedPending=Math.max(0,Number(counts.pending||0)+Number(counts.error||0)+Number(counts.processing||0)-fieldPolicy.managedPending);
+      }
       const summary = {
         ok:true,runId,trigger,force,inbound:{
           unchanged: Boolean(inbound.unchanged),
@@ -972,10 +995,11 @@ async function runSyncCycle(env, trigger = "scheduled", force = false) {
           teamsReconciled:Number(inbound.teamsReconciled || 0),
           conflicts:Number(inbound.conflicts || 0),
           lwwResolved:Number(inbound.lwwResolved || 0),
-        },outbound:{processed:Number(outbound.processed || 0)},
+        },outbound:{processed:Number(outbound.processed || 0)+Number(fieldPolicy?.projected||0)},
         pending:Number(counts.pending || 0)+Number(counts.error || 0)+Number(counts.processing || 0),
         conflicts:Number(counts.dead || 0),
         reportConfigLww,
+        ...(fieldPolicy ? {fieldPolicy} : {}),
         ...(visitExpiry ? {visitExpiry} : {}),
       };
       await env.DB.prepare(
@@ -1049,6 +1073,7 @@ async function processOutbox(env, limit = 10, forceDue = false) {
         `SELECT id,action,team_id,store_id,account,request_id,payload_json,attempt_count,next_attempt_at
            FROM sync_outbox
           WHERE status IN ('pending','error')
+          ${policyEnabled(env) ? "AND action NOT IN ('saveNoted','markVisited','resetVisitedAll','expireVisit','updateRoute','updateLocation')" : ""}
           ORDER BY id LIMIT 1`
       ).first();
       if (!job) break;
@@ -1143,7 +1168,7 @@ async function processOutbox(env, limit = 10, forceDue = false) {
   }
 }
 
-async function pullFreshSheetSnapshot(env, force = false) {
+async function pullFreshSheetSnapshot(env, force = false, includeFieldSnapshot = false) {
   if (!env.DB || !bridgeConfigured_(env) || !env.SHEET_SYNC_SECRET) {
     return {ok:false,skipped:true,error:"SHEET_PULL_NOT_CONFIGURED"};
   }
@@ -1167,6 +1192,10 @@ async function pullFreshSheetSnapshot(env, force = false) {
   }
   if (!payload) throw lastBridgeError || new Error("Sheet snapshot pull failed");
   // Preserve complete snapshot semantics for third-party Sheet writers.
+  if(policyEnabled(env)){
+    if(env.LEGACY_API_URL)throw Error("FIELD_RECONCILE_REQUIRES_CAS_BRIDGE");
+    assertReconcileSnapshot(env,payload);
+  }
   payload = {...payload, forceReconciliation: force === true};
 
   const eventId = "worker-pull:" + String(payload.generatedAt || "") + ":" + crypto.randomUUID();
@@ -1194,7 +1223,9 @@ async function pullFreshSheetSnapshot(env, force = false) {
   if (!response.ok || result?.ok !== true) {
     throw new Error("Internal Sheet reconciliation failed: " + text.slice(0,500));
   }
-  return {...result,visitExpiryBatchVersion:payload.visitExpiryBatchVersion===1?1:0};
+  if(policyEnabled(env)&&(result.stale||result.duplicate))throw Error("FIELD_RECONCILE_STALE_SNAPSHOT");
+  return {...result,visitExpiryBatchVersion:payload.visitExpiryBatchVersion===1?1:0,
+    ...(policyEnabled(env)&&includeFieldSnapshot?{fieldPolicySnapshot:payload}:{})};
 }
 
 function bridgeConfigured_(env) {
@@ -1464,6 +1495,8 @@ async function handleSheetSnapshot(request, env) {
 
   const teamsInput = Array.isArray(payload.teams) ? payload.teams : [];
   const configInput = Array.isArray(payload.reportConfigSets) ? payload.reportConfigSets : [];
+  const managedPolicy=policyEnabled(env);
+  if(managedPolicy)assertReconcileSnapshot(env,payload);
   if (!teamsInput.length || teamsInput.length > 20) {
     throw new HttpError(400,"BAD_REQUEST","Invalid teams snapshot");
   }
@@ -1516,7 +1549,7 @@ async function handleSheetSnapshot(request, env) {
     ).bind(JSON.stringify([...changedTeamIds])).all(),
     env.DB.prepare("SELECT account,items_json,version,sheet_version,updated_at FROM report_config_sets").all(),
     env.DB.prepare(
-      `SELECT id,action,team_id,store_id,account,status,last_error,created_at
+      `SELECT id,action,team_id,store_id,account,status,last_error,created_at,payload_json
          FROM sync_outbox WHERE status!='done'`
     ).all(),
   ]);
@@ -1600,10 +1633,13 @@ async function handleSheetSnapshot(request, env) {
       const sheetVisited = sheetBool_(raw.visited);
       const sheetLastDate = String(raw.lastVisitedDate ?? "");
 
-      const blockNoted = blockers.has(storeFieldKey_(teamId,id,"noted"));
-      const blockRoute = blockers.has(storeFieldKey_(teamId,id,"route"));
-      const blockLocation = blockers.has(storeFieldKey_(teamId,id,"location"));
-      const blockVisit = blockers.has(storeFieldKey_(teamId,id,"visit")) ||
+      const existingActive=managedPolicy && Number(old?.source_active)===1;
+      const blockNoted = existingActive || blockers.has(storeFieldKey_(teamId,id,"noted"));
+      const blockRoute = blockers.has(storeFieldKey_(teamId,id,"route")) ||
+        (existingActive && old.route_version!==old.sheet_route_version);
+      const blockLocation = blockers.has(storeFieldKey_(teamId,id,"location")) ||
+        (existingActive && old.location_version!==old.sheet_location_version);
+      const blockVisit = existingActive || blockers.has(storeFieldKey_(teamId,id,"visit")) ||
         blockers.has(storeFieldKey_(teamId,"*","visit"));
 
       const sheetNotedVersion = await hashVersion(sheetNoted);
@@ -1620,6 +1656,7 @@ async function handleSheetSnapshot(request, env) {
           ["visit",blockVisit,sheetVisitVersion,"sheet_visit_version","visit_version"]
         ];
         for (const [field,blocked,incoming,shadow,local] of checks) {
+          if(managedPolicy)continue;
           if (!blocked || incoming === String(old[shadow] || "") ||
               incoming === String(old[local] || "")) continue;
           const key=storeFieldKey_(teamId,id,field);
@@ -1732,10 +1769,10 @@ async function handleSheetSnapshot(request, env) {
         master_version:masterVersion, noted_version:notedVersion,
         route_version:routeVersion, location_version:locationVersion,
         visit_version:visitVersion, source_active:1,
-        sheet_noted_version: effectiveBlockNoted && old ? String(old.sheet_noted_version) : sheetNotedVersion,
+        sheet_noted_version: !managedPolicy && effectiveBlockNoted && old ? String(old.sheet_noted_version) : sheetNotedVersion,
         sheet_route_version: effectiveBlockRoute && old ? String(old.sheet_route_version) : sheetRouteVersion,
         sheet_location_version: effectiveBlockLocation && old ? String(old.sheet_location_version) : sheetLocationVersion,
-        sheet_visit_version: effectiveBlockVisit && old ? String(old.sheet_visit_version) : sheetVisitVersion,
+        sheet_visit_version: !managedPolicy && effectiveBlockVisit && old ? String(old.sheet_visit_version) : sheetVisitVersion,
         updated_at:unchanged ? String(old.updated_at || now) : now,
       });
     }
@@ -1829,6 +1866,12 @@ async function handleSheetSnapshot(request, env) {
 
   // Avoid scanning/upserting every store on each scheduled Sheet reconciliation.
   // An unchanged snapshot should produce no store SQL statements.
+  const keepOwned=col=>managedPolicy
+    ? "CASE WHEN stores.source_active=1 THEN stores."+col+" ELSE excluded."+col+" END"
+    : "excluded."+col;
+  const keepLww=(field,col,action)=>managedPolicy
+    ? "CASE WHEN stores.source_active=1 AND (stores."+field+"_version IS NOT stores.sheet_"+field+"_version OR EXISTS(SELECT 1 FROM sync_outbox o WHERE o.team_id=stores.team_id AND o.store_id=stores.store_id AND o.action='"+action+"' AND o.status<>'done')) THEN stores."+col+" ELSE excluded."+col+" END"
+    : "excluded."+col;
   const storeVersionColumns = [
     "master_version", "noted_version", "route_version", "location_version",
     "visit_version", "sheet_noted_version", "sheet_route_version",
@@ -1878,15 +1921,15 @@ async function handleSheetSnapshot(request, env) {
        FROM json_each(?)
        WHERE true
        ON CONFLICT(team_id,store_id) DO UPDATE SET
-        name=excluded.name,location_raw=excluded.location_raw,lat=excluded.lat,lng=excluded.lng,
+        name=excluded.name,location_raw=${keepLww("location","location_raw","updateLocation")},lat=${keepLww("location","lat","updateLocation")},lng=${keepLww("location","lng","updateLocation")},
         maps_url=excluded.maps_url,account=excluded.account,number=excluded.number,
-        account_name=excluded.account_name,noted=excluded.noted,route=excluded.route,
-        visited=excluded.visited,last_visited_date=excluded.last_visited_date,
-        master_version=excluded.master_version,noted_version=excluded.noted_version,
-        route_version=excluded.route_version,location_version=excluded.location_version,
-        visit_version=excluded.visit_version,sheet_noted_version=excluded.sheet_noted_version,
-        sheet_route_version=excluded.sheet_route_version,sheet_location_version=excluded.sheet_location_version,
-        sheet_visit_version=excluded.sheet_visit_version,source_active=1,updated_at=excluded.updated_at
+        account_name=excluded.account_name,noted=${keepOwned("noted")},route=${keepLww("route","route","updateRoute")},
+        visited=${keepOwned("visited")},last_visited_date=${keepOwned("last_visited_date")},
+        master_version=excluded.master_version,noted_version=${keepOwned("noted_version")},
+        route_version=${keepLww("route","route_version","updateRoute")},location_version=${keepLww("location","location_version","updateLocation")},
+        visit_version=${keepOwned("visit_version")},sheet_noted_version=excluded.sheet_noted_version,
+        sheet_route_version=${keepLww("route","sheet_route_version","updateRoute")},sheet_location_version=${keepLww("location","sheet_location_version","updateLocation")},
+        sheet_visit_version=excluded.sheet_visit_version,source_active=1,updated_at=${managedPolicy?"MAX(stores.updated_at,excluded.updated_at)":"excluded.updated_at"}
        WHERE stores.master_version IS NOT excluded.master_version
           OR stores.noted_version IS NOT excluded.noted_version
           OR stores.route_version IS NOT excluded.route_version
@@ -1902,7 +1945,8 @@ async function handleSheetSnapshot(request, env) {
 
   if (deleteAccounts.length) {
     statements.push(env.DB.prepare(
-      "DELETE FROM report_config_sets WHERE account IN (SELECT value FROM json_each(?))"
+      "DELETE FROM report_config_sets WHERE account IN (SELECT value FROM json_each(?))"+
+      (managedPolicy?" AND version=sheet_version AND NOT EXISTS(SELECT 1 FROM sync_outbox o WHERE o.account=report_config_sets.account AND o.action='saveReportConfigBulk' AND o.status<>'done')":"")
     ).bind(JSON.stringify(deleteAccounts)));
   }
   if (normalizedConfig.length) {
@@ -1914,9 +1958,10 @@ async function handleSheetSnapshot(request, env) {
         WHERE true
        ON CONFLICT(account) DO UPDATE SET
         items_json=excluded.items_json,version=excluded.version,sheet_version=excluded.sheet_version,updated_at=excluded.updated_at
-       WHERE report_config_sets.items_json IS NOT excluded.items_json
+       WHERE (report_config_sets.items_json IS NOT excluded.items_json
           OR report_config_sets.version IS NOT excluded.version
-          OR report_config_sets.sheet_version IS NOT excluded.sheet_version`
+          OR report_config_sets.sheet_version IS NOT excluded.sheet_version)
+          ${managedPolicy?"AND report_config_sets.version=report_config_sets.sheet_version AND NOT EXISTS(SELECT 1 FROM sync_outbox o WHERE o.account=report_config_sets.account AND o.action='saveReportConfigBulk' AND o.status<>'done')":""}`
     ).bind(JSON.stringify(normalizedConfig)));
   }
 

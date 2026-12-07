@@ -59,6 +59,18 @@
     totals.storesChanged+=count(result.inbound?.storesChanged);
     totals.resolved+=count(result.reportConfigLww?.resolved);
     const e=result.visitExpiry;
+    const fp=result.fieldPolicy;
+    if(fp&&(count(fp.remaining)||count(fp.unresolved)||count(fp.managedPending)||(count(fp.resolved)&&e?.deferred))){
+     if(e?.teamId)totals.teamId=e.teamId;
+     totals.queued+=count(e?.queued);
+     totals.remaining=e?Math.max(0,count(e.eligible)-count(e.queued)):null;
+     if(count(fp.resolved)>0 && (count(fp.remaining)||count(fp.managedPending)||e?.deferred) &&
+        !count(fp.unmanagedPending)&&!count(result.reportConfigLww?.unresolved)&&attempts<limit){
+      report("RECHECK_OUTBOX");continue;
+     }
+     totals.reason=count(fp.unresolved)?"FIELD_POLICY_UNVERIFIED":"FIELD_POLICY_PENDING";
+     break;
+    }
     if(!e){if(totals.teamId)totals.reason="POLICY_CHANGED";break;}
     if(e.mode!=="ON"){if(totals.teamId)totals.reason="POLICY_CHANGED";break;}
     if(e.error){totals.reason=e.error;break;}

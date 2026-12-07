@@ -16,7 +16,7 @@ assert.ok(
   "store upsert must skip unchanged rows",
 );
 assert.ok(
-  source.includes("WHERE report_config_sets.items_json IS NOT excluded.items_json"),
+  /WHERE \(?report_config_sets\.items_json IS NOT excluded\.items_json/.test(source),
   "report config upsert must skip unchanged rows",
 );
 
