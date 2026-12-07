@@ -151,3 +151,9 @@ flowchart TD
 - GPS (gpsPill) moved into mapFabActions; gpsFabStatus shows original request state without replacing the button icon. The existing GPS mode setting (normal one-shot/realtime) and request handler remain unchanged. Empty mobile map toolbar is hidden.
 - All four actions remain expanded after selection. Toggle, outside press, Escape, and leaving map dismiss the menu; history overlay interactions are excluded from outside dismissal. Short viewport menus can scroll.
 - Appearance fixture checks all refresh status strings and long sync count in list/map views in both themes, nine viewport sizes, and both GPS modes through stubbed request callbacks.
+
+### Native / Glass presentation and rollback
+- PT_CVS_STYLE_V1 stores native (default), glass, or classic separately from the existing light/dark/system theme preference. Settings > Appearance > รูปแบบหน้าตา changes the visual style immediately, including same-origin report frames, without reloading or changing report values.
+- Native uses neutral surfaces, flat statistic rows and a standard bottom navigation; Glass adds selective translucent controls and an opaque fallback, not map-wide blur. Classic retains the prior UI plus the style chooser. All new styling is screen-only, retaining the preexisting print CSS.
+- Source rollback checkpoint tag ui-before-native-20261207: f66e0cf (PHANToM), acdb741 (SME). To roll back code after deployment, revert the redesign commit rather than resetting shared branch history.
+- CVS_TEST_STYLE=native|glass|classic runs appearance-browser.mjs with the relevant style, both themes, nine viewport sizes, original FAB/GPS handlers, status labels, report iframe style sync, unsaved field preservation and reload persistence.

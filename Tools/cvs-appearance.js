@@ -2,6 +2,10 @@
 (function(){
  'use strict';
  const KEY='PT_CVS_APPEARANCE_V1';
+ const STYLE_KEY='PT_CVS_STYLE_V1';
+ const styles=['native','glass','classic'];
+ let style='native';
+ try{const value=localStorage.getItem(STYLE_KEY);if(styles.includes(value))style=value;}catch(_){}
  const root=document.documentElement;
  const media=window.matchMedia('(prefers-color-scheme: dark)');
  const modes=['system','light','dark'];
@@ -10,8 +14,10 @@
  function apply(){
   root.dataset.cvsTheme=mode==='system'?(media.matches?'dark':'light'):mode;
   root.dataset.cvsPreference=mode;
+  root.dataset.cvsStyle=style;
+  document.querySelectorAll('[data-cvs-style-choice]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.cvsStyleChoice===style)));
   const themeMeta=document.querySelector('meta[name="theme-color"]');
-  if(themeMeta)themeMeta.content=root.dataset.cvsTheme==='dark'?'#246a59':'#92dccc';
+  if(themeMeta)themeMeta.content=style==='classic'?(root.dataset.cvsTheme==='dark'?'#246a59':'#92dccc'):(root.dataset.cvsTheme==='dark'?'#203c37':'#dcece6');
   document.querySelectorAll('[data-cvs-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.cvsMode===mode)));
  }
  function setMode(value){
@@ -20,14 +26,22 @@
   try{localStorage.setItem(KEY,mode);}catch(_){}
   apply();
  }
+ function setStyle(value){
+  if(!styles.includes(value))return;
+  style=value;
+  try{localStorage.setItem(STYLE_KEY,style);}catch(_){}
+  apply();
+ }
  apply();
  if(media.addEventListener)media.addEventListener('change',()=>{if(mode==='system')apply();});
  else if(media.addListener)media.addListener(()=>{if(mode==='system')apply();});
  window.addEventListener('storage',e=>{
-  if(e.key!==KEY&&e.key!==null)return;
-  mode=modes.includes(e.newValue)?e.newValue:'system';apply();
+  if(e.key===STYLE_KEY||e.key===null)style=styles.includes(e.newValue)?e.newValue:'native';
+  else if(e.key!==KEY)return;
+  if(e.key===KEY||e.key===null)mode=modes.includes(e.newValue)?e.newValue:'system';
+  apply();
  });
- window.CVSAppearance={setMode,getMode:()=>mode};
+ window.CVSAppearance={setMode,getMode:()=>mode,setStyle,getStyle:()=>style};
  // Small local vector set, consistent 24px viewBox and stroke; no icon CDN.
  const paths={
  menu:'<path d="M4 6h16M4 12h16M4 18h16"/>',
@@ -151,6 +165,20 @@
  }
  function init(){
   initMapFab();
+  document.querySelectorAll('[data-cvs-style-choice]').forEach(b=>b.addEventListener('click',()=>setStyle(b.dataset.cvsStyleChoice)));
+  // Only geometry is remeasured; never reload data or touch report state.
+  if(root.dataset.cvsView==='main'&&typeof ResizeObserver==='function'){
+   let previous='';
+   const observer=new ResizeObserver(()=>{
+    const header=document.querySelector('header'),tabs=document.querySelector('.bottom-tabs');
+    if(!header||!tabs)return;
+    const size=header.offsetHeight+':'+tabs.offsetHeight;
+    if(previous===size)return;
+    previous=size;
+    window.dispatchEvent(new Event('resize'));
+   });
+   for(const el of document.querySelectorAll('body > header,.bottom-tabs'))observer.observe(el);
+  }
   document.querySelectorAll('[data-cvs-mode]').forEach(b=>{
    if(!b.querySelector('.cvs-icon'))b.prepend(svg(b.dataset.cvsMode==='system'?'system':b.dataset.cvsMode==='light'?'sun':'moon'));
    b.addEventListener('click',()=>setMode(b.dataset.cvsMode));
