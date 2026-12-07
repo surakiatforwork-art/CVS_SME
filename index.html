@@ -1,7 +1,9 @@
 <!doctype html>
-<html lang="th">
+<html lang="th" data-cvs-view="main">
 <head>
   <meta charset="utf-8" />
+  <meta name="theme-color" content="#ffffff">
+  <script src="Tools/cvs-appearance.js"></script>
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
   <title>GBKK Tracker</title>
 
@@ -1532,6 +1534,7 @@
       .icon-btn{ width:32px; min-width:32px; }
     }
   </style>
+  <link rel="stylesheet" href="Tools/cvs-appearance.css">
 </head>
 
 <body>
@@ -1580,7 +1583,7 @@
     <button id="btnMenu" class="menu-btn" type="button" aria-label="เปิดเมนู">☰</button>
 
     <div class="titlewrap">
-      <div class="title">📍 <span id="projTitle">GBKK Tracker</span></div>
+      <div class="title"><span class="cvs-brand-mark" aria-hidden="true"></span><span class="cvs-brand-text"><strong>CVS</strong><span id="projTitle">GBKK Tracker</span></span></div>
     </div>
 
     <div class="rightbox">
@@ -1589,7 +1592,7 @@
         <button id="btnRefresh" class="icon-btn" type="button" aria-label="รีเฟรช">⟳</button>
         <button id="btnSync" class="sync-btn" type="button" aria-label="Sync รายการที่บันทึกไว้">Sync</button>
       </div>
-      <button id="btnResetAll" class="btn-map" type="button">ล้างทั้งหมด</button>
+      <button id="btnResetAll" class="btn-map" type="button" aria-label="ล้างทั้งหมด" title="ล้างสถานะทั้งหมด">ล้างทั้งหมด</button>
     </div>
   </div>
 
@@ -1732,6 +1735,19 @@
     </div>
 
     <div class="set-body">
+      <div class="set-card cvs-appearance-card">
+        <div class="set-h">
+          <strong>Appearance · ธีมหน้าจอ</strong>
+          <small>เลือกธีมที่เหมาะกับการทำงาน ระบบจะจำค่าบนอุปกรณ์นี้</small>
+        </div>
+        <div class="cvs-theme-options" role="group" aria-label="ธีมหน้าจอ">
+          <button type="button" data-cvs-mode="system" aria-pressed="false">System</button>
+          <button type="button" data-cvs-mode="light" aria-pressed="false">Light</button>
+          <button type="button" data-cvs-mode="dark" aria-pressed="false">Dark</button>
+        </div>
+        <p class="cvs-theme-note">การเปลี่ยนธีมมีผลทันทีและจะถูกบันทึกในเครื่องอัตโนมัติ</p>
+      </div>
+
       <div class="set-card">
         <div class="set-h">
           <strong>Navigation Priority</strong>

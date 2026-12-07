@@ -127,3 +127,10 @@ flowchart TD
 - Cross-sheet local note patching is guarded by sheet identity. No database schema or backend deployment changes.
 - Test: `test/report-refresh-browser.mjs` (Playwright Chromium, local fixture, real iframe, mock API). Install playwright in a test workspace or set PLAYWRIGHT_PATH to an existing installation. Run with node. Ten scenarios per project.
 - Existing source line numbers above describe the audit baseline; use symbol names to locate the updated implementation.
+
+## Appearance layer — 2026-12-07
+- Tools/cvs-appearance.css contains the common light/dark color tokens and UI refinements for index.html, Tools/Report.html, and Tools/ReportAdmin.html.
+- Tools/cvs-appearance.js applies the preference before rendering and stores system, light, or dark in PT_CVS_APPEARANCE_V1 (localStorage). System changes and same-origin iframe/tab storage updates propagate without reloading report data.
+- Vector UI icons are locally rendered; outgoing LINE report text and saved data values are not converted. Compact map header remains 25% on mobile; Leaflet tile appearance uses a local CSS filter in dark mode, without changing the tile provider.
+- Unslop design guidance: Damir Sokolovsky, https://github.com/heydamir/unslop (CC BY 4.0).
+- Test: node test/appearance-browser.mjs with Playwright installed or PLAYWRIGHT_PATH configured. Fixture tests theme persistence, iframe sync, system changes, SVG rendering, dynamic stats, and mobile map dimensions. No live production or physical-device test in this pass.

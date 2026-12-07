@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createServer} from 'node:http';
+import {createRequire} from 'node:module';
+import {resolve,dirname,join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
+const require=createRequire(import.meta.url);
+const {chromium}=require(process.env.PLAYWRIGHT_PATH||'playwright');
+const index=readFileSync(join(root,'index.html'),'utf8').replace(/\r\n/g,'\n');
+const section=(a,b)=>index.slice(index.indexOf(a),index.indexOf(b,index.indexOf(a))+b.length);
+const fixture=`<!doctype html><html lang="th" data-cvs-view="main"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script src="Tools/cvs-appearance.js"></script>${section('<style>','</style>')}<link rel="stylesheet" href="Tools/cvs-appearance.css"></head><body>
+${section('<header>','</header>')}${section('<main>','</main>')}${section('<nav class="bottom-tabs"','</nav>')}
+${section('<div id="setOverlay"','</div>\n</div>')}
+<div id="testPopup" class="cvs-store-popup leaflet-popup" style="position:fixed;left:12px;top:280px"><div class="leaflet-popup-content-wrapper" style="padding:1px"><div class="leaflet-popup-content"><div class="map-popup-body"><div class="map-store-title"><span class="map-store-name">7-ELEVEN สาขาทดสอบ</span><button class="map-copy-store" aria-label="copy">⧉</button></div><div style="font-size:12px;margin-top:4px">🗓️ ไปล่าสุด: 2026-12-07</div><div class="map-actions"><button class="map-link map-nav">นำทาง</button><button class="map-link map-report">Report</button><button class="map-link map-done">เข้าแล้ว</button></div><div class="map-edit-actions"><button class="map-link map-edit map-edit-route">ปรับ Route</button><button class="map-link map-edit map-edit-location">ปรับ Location</button></div></div></div></div></div>
+<iframe id="reportTest" style="position:fixed;left:-2000px;width:390px;height:844px" src="Tools/Report.html?embed=1"></iframe>
+<script>
+document.getElementById('badgeText').textContent='เหลือ 72/196';
+document.getElementById('projTitle').textContent='CVS PHANToM';
+document.getElementById('sheetLabel').textContent='CVSE 20';
+document.getElementById('titleStats').textContent='ทั้งหมด 196 | เหลือ 72 | ไปแล้ว 124';
+document.getElementById('list').innerHTML='<div class="item" data-id="1"><div class="name">[1234] 7-ELEVEN สาขาทดสอบ</div><div class="sub">🗓️ ไปล่าสุด: 2026-12-01</div><div class="actions"><button class="a-btn a-nav">นำทาง</button><button class="a-btn a-report">Report</button><button class="a-btn a-done">เข้าแล้ว</button></div></div>';
+window.setTestMap=on=>{document.body.classList.toggle('map-open',on);document.getElementById('pageList').classList.toggle('active',!on);document.getElementById('pageMap').classList.toggle('active',on);document.documentElement.style.setProperty('--hdrH',document.querySelector('header').offsetHeight+'px');document.documentElement.style.setProperty('--tabsH',document.querySelector('.bottom-tabs').offsetHeight+'px');document.getElementById('testPopup').style.display=on?'block':'none';};setTestMap(false);
+</script></body></html>`;
+const server=createServer((req,res)=>{
+ const path=new URL(req.url,'http://localhost').pathname;
+ if(path==='/'){res.setHeader('content-type','text/html; charset=utf-8');res.end(fixture);return;}
+ if(!path.startsWith('/Tools/')){res.writeHead(404);res.end();return;}
+ try{res.setHeader('content-type',path.endsWith('.js')?'text/javascript; charset=utf-8':path.endsWith('.css')?'text/css; charset=utf-8':'text/html; charset=utf-8');res.end(readFileSync(join(root,path.slice(1))));}catch{res.writeHead(404);res.end();}
+});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));
+const browser=await chromium.launch({headless:true});
+const page=await browser.newPage({viewport:{width:390,height:844},colorScheme:'light'});
+const errors=[];page.on('pageerror',e=>{errors.push(String(e));console.error(e)});
+const origin='http://127.0.0.1:'+server.address().port;
+await page.route('**/*',route=>route.request().url().startsWith(origin)?route.continue():route.abort());
+try{
+ await page.goto(origin);
+ await page.waitForFunction(()=>document.querySelectorAll('#titleStats .cvs-stat').length===3);
+ const theme=()=>page.locator('html').getAttribute('data-cvs-theme');
+ assert.equal(await theme(),'light');
+ assert.equal(await page.locator('#btnMenu svg').count(),1);
+ assert.equal(await page.locator('.a-nav svg').count(),1);
+ assert.equal(await page.locator('#titleStats [data-stat="visited"] b').textContent(),'124');
+ await page.evaluate(()=>document.getElementById('setOverlay').classList.add('show'));
+ await page.locator('[data-cvs-mode="dark"]').click();
+ assert.equal(await theme(),'dark');
+ assert.equal(await page.evaluate(()=>localStorage.getItem('PT_CVS_APPEARANCE_V1')),'dark');
+ const f=page.frameLocator('#reportTest');
+ await f.locator('html[data-cvs-theme="dark"]').waitFor({state:'attached'});
+ await page.reload();assert.equal(await theme(),'dark');
+ await page.waitForFunction(()=>document.querySelector('#btnRefresh svg'));
+ await page.evaluate(()=>document.getElementById('btnRefresh').textContent='⟳');
+ await page.waitForFunction(()=>document.querySelector('#btnRefresh svg'));
+ assert.equal(await page.locator('#btnRefresh svg').count(),1);
+ await page.evaluate(()=>document.getElementById('titleStats').textContent='ทั้งหมด 200 | เหลือ 70 | ไปแล้ว 130');
+ await page.waitForFunction(()=>document.querySelector('[data-stat="visited"] b')?.textContent==='130');
+ for(const [width,height] of [[320,640],[360,800],[390,844],[430,932],[720,960]]){
+  await page.setViewportSize({width,height});await page.evaluate(()=>setTestMap(true));
+  const m=await page.evaluate(()=>{const h=document.querySelector('header').getBoundingClientRect(),q=document.querySelector('.searchrow').getBoundingClientRect();return {header:h.height,gap:h.bottom-q.bottom,pad:parseFloat(getComputedStyle(document.querySelector('header')).paddingBottom),overflow:document.documentElement.scrollWidth>innerWidth,popup:document.querySelector('.leaflet-popup-content').getBoundingClientRect().width};});
+  assert.ok(Math.abs(m.header-height*.25)<1.5,JSON.stringify(m));
+  assert.ok(Math.abs(m.gap-m.pad)<2,JSON.stringify(m));
+  assert.equal(m.overflow,false,JSON.stringify(m));
+  assert.ok(m.popup<=210.5,JSON.stringify(m));
+ }
+ await page.setViewportSize({width:390,height:844});
+ await page.evaluate(()=>setTestMap(false));
+ if(process.env.CVS_THEME_SCREENSHOT)await page.screenshot({path:process.env.CVS_THEME_SCREENSHOT});
+ await page.evaluate(()=>document.getElementById('setOverlay').classList.add('show'));
+ await page.locator('[data-cvs-mode="light"]').click();assert.equal(await theme(),'light');
+ await page.reload();assert.equal(await theme(),'light');
+ await page.evaluate(()=>document.getElementById('setOverlay').classList.add('show'));
+ await page.locator('[data-cvs-mode="system"]').click();
+ await page.emulateMedia({colorScheme:'dark'});
+ await page.waitForFunction(()=>document.documentElement.dataset.cvsTheme==='dark');
+ assert.equal(await page.evaluate(()=>localStorage.getItem('PT_CVS_APPEARANCE_V1')),'system');
+ assert.deepEqual(errors,[]);
+ console.log('CVS appearance browser regression PASS: theme persistence, iframe sync, system changes, icons, stats, 5 map sizes');
+}finally{await browser.close();server.close();}
