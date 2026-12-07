@@ -692,3 +692,10 @@ button[disabled]{cursor:not-allowed}
  .cvs-store-popup .visit-warning-label{color:#896100!important}
  [data-cvs-theme="dark"] .cvs-store-popup .visit-warning-label{color:#facc15!important}
 }
+
+
+/* Marker popup: distinguish the enabled visit action from its surface.
+   Disabled/visited and list actions keep their existing presentation. */
+[data-cvs-view="main"] .cvs-store-popup .map-actions .map-link.map-done:not(:disabled):not(.disabled){
+ background:var(--cvs-accent);color:var(--cvs-on-accent);border-color:transparent;
+}
