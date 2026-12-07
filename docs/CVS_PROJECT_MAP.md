@@ -145,3 +145,9 @@ flowchart TD
 - The mapFabToggle opens mapFabActions upward and rotates its chevron down; selection, outside pointer press, Escape and leaving map close it. Existing fitPill, mePill and mapHistoryFab IDs/handlers are retained. Collapsed actions are inert and excluded from keyboard navigation.
 - Report branch-info-grid pairs account with branchCode, gives branchName a full row, pairs reportDate with locationArea, and keeps customerGroup and helper text compact. Field IDs, Prefill/Refresh, date policy and saved data semantics unchanged.
 - Appearance regression verifies collapsed/expanded states in both themes across six viewports, original action wiring, keyboard/outside dismissal and branch fields in the actual iframe across five widths.
+
+### Header contrast and persistent map actions
+- The header uses distinct mint/teal surfaces in light and dark, with a defined bottom edge. The refresh status has its own responsive grid cell, wraps instead of truncating, and moves above refresh/sync on narrow phones. Main map header remains 25% on mobile.
+- GPS (gpsPill) moved into mapFabActions; gpsFabStatus shows original request state without replacing the button icon. The existing GPS mode setting (normal one-shot/realtime) and request handler remain unchanged. Empty mobile map toolbar is hidden.
+- All four actions remain expanded after selection. Toggle, outside press, Escape, and leaving map dismiss the menu; history overlay interactions are excluded from outside dismissal. Short viewport menus can scroll.
+- Appearance fixture checks all refresh status strings and long sync count in list/map views in both themes, nine viewport sizes, and both GPS modes through stubbed request callbacks.

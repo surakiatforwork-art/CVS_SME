@@ -11,7 +11,7 @@
   root.dataset.cvsTheme=mode==='system'?(media.matches?'dark':'light'):mode;
   root.dataset.cvsPreference=mode;
   const themeMeta=document.querySelector('meta[name="theme-color"]');
-  if(themeMeta)themeMeta.content=root.dataset.cvsTheme==='dark'?'#143c34':'#cbece2';
+  if(themeMeta)themeMeta.content=root.dataset.cvsTheme==='dark'?'#246a59':'#92dccc';
   document.querySelectorAll('[data-cvs-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.cvsMode===mode)));
  }
  function setMode(value){
@@ -140,10 +140,9 @@
    actions.querySelectorAll('button').forEach(b=>{b.tabIndex=expanded?0:-1;});
   }
   toggle.addEventListener('click',()=>setExpanded(!expanded));
-  actions.addEventListener('click',e=>{if(e.target.closest('button'))setExpanded(false);},true);
-  document.addEventListener('pointerdown',e=>{if(expanded&&!stack.contains(e.target))setExpanded(false);});
+  document.addEventListener('pointerdown',e=>{if(expanded&&!stack.contains(e.target)&&!e.target.closest('#historyOverlay.show'))setExpanded(false);});
   document.addEventListener('keydown',e=>{
-   if(expanded&&e.key==='Escape'){e.preventDefault();setExpanded(false,true);}
+   if(expanded&&e.key==='Escape'&&!document.querySelector('#historyOverlay.show')){e.preventDefault();setExpanded(false,true);}
   });
   new MutationObserver(()=>{
    if(expanded&&!document.body.classList.contains('map-open'))setExpanded(false);

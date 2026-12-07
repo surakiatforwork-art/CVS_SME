@@ -20,11 +20,16 @@ document.getElementById('projTitle').textContent='CVS PHANToM';
 document.getElementById('sheetLabel').textContent='CVSE 20';
 document.getElementById('titleStats').textContent='ทั้งหมด 196 | เหลือ 72 | ไปแล้ว 124';
 document.getElementById('list').innerHTML='<div class="item" data-id="1"><div class="name">[1234] 7-ELEVEN สาขาทดสอบ</div><div class="sub">🗓️ ไปล่าสุด: 2026-12-01</div><div class="actions"><button class="a-btn a-nav">นำทาง</button><button class="a-btn a-report">Report</button><button class="a-btn a-done">เข้าแล้ว</button></div></div>';
-window.fabCalls={fit:0,me:0,history:0};
+window.fabCalls={fit:0,me:0,gps:0,history:0};
 var $=id=>document.getElementById(id);
 function fitFrameNow(force){if(force)fabCalls.fit++;}
 function recenterToMe(){fabCalls.me++;}
 function openReportHistory(){fabCalls.history++;}
+var SETTINGS={gpsMode:'realtime'};
+function startRealtimeGPS_(){fabCalls.gps++;document.getElementById("gpsFabStatus").textContent="GPS: ติดตามอยู่";}
+function requestGPSOnce_(){fabCalls.gps++;document.getElementById("gpsFabStatus").textContent="GPS: พร้อม";}
+${section('  function requestGPS(){','  }')}
+${section("  $('gpsPill').onclick = requestGPS;","  $('gpsPill').onclick = requestGPS;")}
   $('mapHistoryFab').addEventListener('click', openReportHistory);
   $('mePill').onclick = recenterToMe;
   $('fitPill').onclick = function(){ fitFrameNow(true); };
@@ -52,7 +57,7 @@ try{
  });
  const light=await colors();
  assert.equal(await page.locator('#mapFabToggle').getAttribute('aria-expanded'),'false');
- assert.ok(light.header.includes('rgb(203, 236, 226)'),JSON.stringify(light));
+ assert.ok(light.header.includes('rgb(146, 220, 204)'),JSON.stringify(light));
  assert.equal(light.report,light.sync);assert.equal(light.history,light.sync);
  assert.equal(light.active,light.sync);assert.notEqual(light.card,light.body);
  assert.notEqual(light.secondary,light.history);
@@ -64,7 +69,7 @@ try{
  await page.locator('[data-cvs-mode="dark"]').click();
  assert.equal(await theme(),'dark');
  const dark=await colors();
- assert.ok(dark.header.includes('rgb(20, 60, 52)'),JSON.stringify(dark));
+ assert.ok(dark.header.includes('rgb(36, 106, 89)'),JSON.stringify(dark));
  assert.notEqual(dark.history,light.history);assert.notEqual(dark.secondary,light.secondary);
  assert.equal(dark.report,dark.history);assert.notEqual(dark.card,dark.body);
  assert.equal(await page.evaluate(()=>localStorage.getItem('PT_CVS_APPEARANCE_V1')),'dark');
@@ -94,16 +99,37 @@ try{
  await page.waitForFunction(()=>document.querySelector('[data-stat="visited"] b')?.textContent==='130');
  for(const mode of ['light','dark']){
  await page.evaluate(mode=>CVSAppearance.setMode(mode),mode);
- for(const [width,height] of [[320,640],[360,800],[390,844],[430,932],[720,960],[1280,800]]){
+ for(const [width,height] of [[320,568],[320,640],[360,800],[375,667],[390,844],[412,915],[430,932],[720,960],[1280,800]]){
 
   await page.setViewportSize({width,height});await page.evaluate(()=>setTestMap(true));
+  // Every possible refresh status, in both views and with a long sync count.
+  for(const mapView of [false,true]){
+   await page.evaluate(on=>setTestMap(on),mapView);
+   for(const status of ['เหลือ 1234/5678','กำลังโหลด…','กำลังอัปเดท…','ใช้ข้อมูลที่บันทึกไว้','ผิดพลาด','พร้อม']){
+    const badge=await page.evaluate(status=>{
+     document.getElementById('badgeText').textContent=status;
+     document.getElementById('btnSync').textContent='Sync 999';
+     const rect=e=>{const r=e.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom};};
+     const label=document.getElementById('badgeText'),range=document.createRange();
+     range.selectNodeContents(label);
+     const text=[...range.getClientRects()].map(r=>({left:r.left,right:r.right,top:r.top,bottom:r.bottom}));
+     return {text,label:rect(label),badge:rect(document.getElementById('badge')),refresh:rect(document.getElementById('btnRefresh')),sync:rect(document.getElementById('btnSync')),reset:rect(document.getElementById('btnResetAll')),row:rect(document.querySelector('.topbar'))};
+    },status);
+    const inside=(a,b)=>a.left>=b.left-1&&a.right<=b.right+1&&a.top>=b.top-1&&a.bottom<=b.bottom+1;
+    const overlap=(a,b)=>a.left<b.right-.5&&a.right>b.left+.5&&a.top<b.bottom-.5&&a.bottom>b.top+.5;
+    assert.ok(badge.text.length&&badge.text.every(r=>inside(r,badge.badge)&&!overlap(r,badge.refresh)&&!overlap(r,badge.sync)&&!overlap(r,badge.reset)),JSON.stringify({mode,width,height,mapView,status,badge}));
+    assert.ok([badge.badge,badge.refresh,badge.sync,badge.reset].every(r=>inside(r,badge.row)),JSON.stringify({mode,width,height,mapView,status,badge}));
+   }
+   await page.evaluate(()=>{document.getElementById('badgeText').textContent='เหลือ 72/196';document.getElementById('btnSync').textContent='Sync';setTestMap(true);});
+  }
   const m=await page.evaluate(()=>{const h=document.querySelector('header').getBoundingClientRect(),q=document.querySelector('.searchrow').getBoundingClientRect();return {header:h.height,gap:h.bottom-q.bottom,pad:parseFloat(getComputedStyle(document.querySelector('header')).paddingBottom),overflow:document.documentElement.scrollWidth>innerWidth,popup:document.querySelector('.leaflet-popup-content').getBoundingClientRect().width};});
   if(width<=720)assert.ok(Math.abs(m.header-height*.25)<1.5,JSON.stringify(m));
   assert.ok(Math.abs(m.gap-m.pad)<2,JSON.stringify(m));
   assert.equal(m.overflow,false,JSON.stringify(m));
   assert.ok(m.popup<=210.5,JSON.stringify(m));
   assert.equal(await page.locator('.map-h #fitPill,.map-h #mePill').count(),0);
-  assert.equal(await page.locator('.map-h #gpsPill').count(),1);
+  assert.equal(await page.locator('.map-h #gpsPill').count(),0);
+  assert.equal(await page.locator('#mapFabActions #gpsPill').count(),1);
   const measureStack=()=>page.evaluate(()=>{
    const rect=e=>{const r=e.getBoundingClientRect();return {top:r.top,bottom:r.bottom,left:r.left,right:r.right,width:r.width,height:r.height};};
    const bounds=rect(document.getElementById('map'));
@@ -125,9 +151,9 @@ try{
    assert.equal(await actions.evaluate(el=>el.inert),false);
    await page.waitForFunction(()=>getComputedStyle(document.getElementById('mapFabActions')).transform==='none');
    const {bounds,buttons,toggle:open}=await measureStack();
-   assert.deepEqual(buttons.map(b=>b.id),['fitPill','mePill','mapHistoryFab']);
+   assert.deepEqual(buttons.map(b=>b.id),['fitPill','mePill','gpsPill','mapHistoryFab']);
    assert.ok(buttons.every(b=>b.icons===1&&b.width>=44&&b.height>=40&&b.top>=bounds.top-1&&b.bottom<=bounds.bottom+1&&b.left>=bounds.left-1&&b.right<=bounds.right+1),JSON.stringify({width,height,mode,popup,bounds,buttons}));
-   assert.ok(buttons[0].bottom<buttons[1].top&&buttons[1].bottom<buttons[2].top&&buttons[2].bottom<open.top);
+   assert.ok(buttons[0].bottom<buttons[1].top&&buttons[1].bottom<buttons[2].top&&buttons[2].bottom<buttons[3].top&&buttons[3].bottom<open.top);
    assert.ok(buttons.every(b=>Math.abs(b.right-open.right)<1.5));
    assert.ok(Math.abs(open.bottom-collapsed.toggle.bottom)<1&&Math.abs(open.right-collapsed.toggle.right)<1&&Math.abs(open.width-44)<1.5);
    await page.waitForFunction(()=>getComputedStyle(document.querySelector('#mapFabToggle svg')).transform==='matrix(-1, 0, 0, -1, 0, 0)');
@@ -140,12 +166,17 @@ try{
  }
  await page.setViewportSize({width:390,height:844});
  await page.evaluate(()=>{setTestMap(true);document.getElementById('testPopup').style.display='none';});
- for(const id of ['fitPill','mePill','mapHistoryFab']){
-  await page.locator('#mapFabToggle').click();
-  await page.locator('#'+id).click();
-  assert.equal(await page.locator('#mapFabToggle').getAttribute('aria-expanded'),'false');
- }
  await page.locator('#mapFabToggle').click();
+ for(const id of ['fitPill','mePill','gpsPill','mapHistoryFab']){
+  await page.locator('#'+id).click();
+  assert.equal(await page.locator('#mapFabToggle').getAttribute('aria-expanded'),'true');
+ }
+ assert.equal(await page.locator('#gpsFabStatus').textContent(),'GPS: ติดตามอยู่');
+ assert.equal(await page.locator('#gpsPill svg').count(),1);
+ await page.evaluate(()=>SETTINGS.gpsMode='normal');
+ await page.locator('#gpsPill').click();
+ assert.equal(await page.locator('#gpsFabStatus').textContent(),'GPS: พร้อม');
+ assert.equal(await page.locator('#mapFabToggle').getAttribute('aria-expanded'),'true');
  await page.keyboard.press('Escape');
  assert.equal(await page.locator('#mapFabToggle').getAttribute('aria-expanded'),'false');
  await page.locator('#mapFabToggle').click();
@@ -155,7 +186,7 @@ try{
  await page.evaluate(()=>setTestMap(false));
  await page.waitForFunction(()=>document.getElementById('mapFabToggle').getAttribute('aria-expanded')==='false');
  await page.evaluate(()=>setTestMap(true));
- assert.deepEqual(await page.evaluate(()=>fabCalls),{fit:1,me:1,history:1});
+ assert.deepEqual(await page.evaluate(()=>fabCalls),{fit:1,me:1,gps:2,history:1});
  if(process.env.CVS_MAP_SCREENSHOT){
   await page.evaluate(()=>document.getElementById('testPopup').style.display='block');
   await page.screenshot({path:process.env.CVS_MAP_SCREENSHOT});
@@ -194,5 +225,5 @@ try{
  await page.waitForFunction(()=>document.documentElement.dataset.cvsTheme==='dark');
  assert.equal(await page.evaluate(()=>localStorage.getItem('PT_CVS_APPEARANCE_V1')),'system');
  assert.deepEqual(errors,[]);
- console.log('CVS appearance browser regression PASS: theme persistence, iframe sync, report emoji, dynamic icons/stats, expand/collapse FAB, original action callbacks, compact branch fields, 6 viewport sizes in light and dark');
+ console.log('CVS appearance browser regression PASS: theme persistence, iframe sync, report emoji, dynamic icons/stats, expand/collapse FAB, original action callbacks, compact branch fields, 9 viewport sizes in light and dark, full refresh status, four persistent FAB actions');
 }finally{await browser.close();server.close();}
