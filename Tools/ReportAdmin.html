@@ -25,6 +25,7 @@
 <div class="loadingOverlay" id="loadingOverlay" role="status" aria-live="polite" aria-label="กำลังโหลดข้อมูลรายการ"><main class="loadingPage"><div class="loadingHeader"><div><div class="skeleton skeletonTitle"></div><div class="skeleton skeletonHint"></div></div><div class="loadingTitle"><span class="loadingSpinner"></span><span id="loadingHint">กำลังโหลด...</span></div></div><section class="loadingCard"><div class="skeleton skeletonSelect"></div><div class="skeletonActions"><div class="skeleton skeletonButton"></div><div class="skeleton skeletonButton"></div></div></section><section class="loadingCard"><div class="skeletonTabs"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div><div class="skeletonList"><div class="skeletonRow"><div class="skeleton skeletonBadge"></div><div class="skeleton skeletonText"></div></div><div class="skeletonRow"><div class="skeleton skeletonBadge"></div><div class="skeleton skeletonText short"></div></div><div class="skeletonRow"><div class="skeleton skeletonBadge"></div><div class="skeleton skeletonText"></div></div><div class="skeletonRow"><div class="skeleton skeletonBadge"></div><div class="skeleton skeletonText short"></div></div><div class="skeletonRow"><div class="skeleton skeletonBadge"></div><div class="skeleton skeletonText"></div></div></div></section><div class="skeleton skeletonFab"></div></main></div>
 <script src="worker-auth.js"></script>
 <script src="backend-client.js"></script>
+<script src="admin-visit-sync.js"></script>
 <script src="order-pk.js"></script>
 <script>
 (() => {
@@ -171,22 +172,29 @@
         }
         status('กำลัง Sync ทั้งระบบระหว่าง D1 และ Google Sheets...');
         // Explicit admin Sync must reconcile now, not take the fingerprint shortcut.
-        const result=await ADMIN_CLIENT.syncNow(true);
+        const result=await CVSAdminExpiry.run(force=>ADMIN_CLIENT.syncNow(force),progress=>{
+          status('กำลัง Auto Reset Visited · '+progress.teamId+' · รีเซ็ตใน D1 '+progress.queued+' · ยังเข้าเกณฑ์ '+progress.remaining+' · รอบ '+progress.rounds);
+        });
+        const expiry=result.adminExpiry||{};
         await refreshSyncHistory();
-        const pushed=Number(result.outbound?.processed||0);
-        const changed=Number(result.inbound?.storesChanged||0);
+        const pushed=Number(expiry.processed??result.outbound?.processed??0);
+        const changed=Number(expiry.storesChanged??result.inbound?.storesChanged??0);
         const pending=Number(result.pending||0);
         const conflicts=Number(result.conflicts||0);
         const checkedTeams=Number(result.inbound?.teamsReconciled||0);
-        const resolved=Number(result.reportConfigLww?.resolved||0);
+        const resolved=Number(expiry.resolved??result.reportConfigLww?.resolved??0);
         const unresolved=Number(result.reportConfigLww?.unresolved||0);
-        const incomplete=pending>0||conflicts>0||unresolved>0||Boolean(draftSaveFailure);
+        const incomplete=pending>0||conflicts>0||unresolved>0||Boolean(draftSaveFailure)||Boolean(expiry.reason);
+        const expiryNote=expiry.teamId
+          ? ' · Auto Reset '+expiry.teamId+' ใน D1 '+expiry.queued+' ร้าน · ยังเข้าเกณฑ์ประมาณ '+expiry.remaining+' ร้าน'+(expiry.reason?' · หยุด: '+expiry.reason:'')
+          : (expiry.reason?' · Auto Reset หยุด: '+expiry.reason:'');
         status(
           (incomplete?'Sync ยังไม่ครบ · ':'Sync ครบแล้ว · ')+
           'ตรวจสอบ '+checkedTeams+' ทีม · ส่งไป Sheets '+pushed+
           ' รายการ · ข้อมูลร้านที่เปลี่ยน '+changed+
           ' · แก้ Conflict อัตโนมัติ '+resolved+
           ' · ค้างส่ง '+pending+' · รายการขัดแย้ง '+conflicts+
+          expiryNote+
           (unresolved?' · ไม่มีหลักฐานเวลาพอ '+unresolved:'')+
           (draftSaveFailure?' · Draft ในเครื่องยังไม่ได้บันทึก: '+draftSaveFailure:''),
           incomplete
@@ -220,7 +228,9 @@
         status('มีการแก้ไข config จากที่อื่น · กดอัปเดทแล้วลองใหม่',true);
       }else{
         console.error('Report admin sync failed',e);
-        status(`Sync ไม่สำเร็จ · ${e.message||'เชื่อมต่อ API ไม่ได้'} · ข้อมูลยังอยู่ในเครื่อง`,true);
+        const partial=e.adminExpiry;
+        if(partial)status('Sync ยังไม่ครบ · '+(e.message||'เชื่อมต่อ API ไม่ได้')+' · รีเซ็ตใน D1 ตามผลตอบกลับ '+partial.queued+' ร้าน · โปรดตรวจสอบอีกครั้ง',true);
+        else status(`Sync ไม่สำเร็จ · ${e.message||'เชื่อมต่อ API ไม่ได้'} · ข้อมูลยังอยู่ในเครื่อง`,true);
       }
     }finally{syncing=false;setFabSyncing(false)}
   }

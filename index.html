@@ -5369,6 +5369,19 @@
     }
   }
 
+  // A successful Admin batch changes persisted state, not local visit drafts.
+  var ADMIN_EXPIRY_SIGNAL_SEEN_ = '';
+  function refreshAfterAdminExpiry_(){
+    var signal;
+    try{signal=JSON.parse(localStorage.getItem('PT_CVS_ADMIN_EXPIRY_SYNC_V1')||'null');}catch(e){return;}
+    if(!signal || signal.teamId!==String(CURRENT_SHEET||'') || !signal.nonce ||
+       signal.nonce===ADMIN_EXPIRY_SIGNAL_SEEN_ || PENDING.size ||
+       document.visibilityState==='hidden' || navigator.onLine===false)return;
+    if(AUTO_REFRESH_PROMISE || REFRESH_PROMISE)return;
+    var refresh=autoRefreshPlaces_();
+    if(refresh)ADMIN_EXPIRY_SIGNAL_SEEN_=signal.nonce;
+  }
+
   function setPage(page){
     var isMap = (page === 'map');
 
@@ -5383,6 +5396,7 @@
 
     if(isMap){
       initMap();
+      refreshAfterAdminExpiry_();
       setTimeout(function(){
         try{ map.invalidateSize(); }catch(e){}
         renderMap();
@@ -5441,9 +5455,10 @@
     syncAllOutboxes_(false);
     autoRefreshPlaces_();
   });
-  window.addEventListener('focus', function(){ autoRefreshPlaces_(); });
+  window.addEventListener('storage', function(e){ if(e.key==='PT_CVS_ADMIN_EXPIRY_SYNC_V1')refreshAfterAdminExpiry_(); });
+  window.addEventListener('focus', function(){ refreshAfterAdminExpiry_(); autoRefreshPlaces_(); });
   document.addEventListener('visibilitychange', function(){
-    if(document.visibilityState === 'visible') autoRefreshPlaces_();
+    if(document.visibilityState === 'visible'){ refreshAfterAdminExpiry_(); autoRefreshPlaces_(); }
   });
   setInterval(function(){ autoRefreshPlaces_(); }, 60000);
 
