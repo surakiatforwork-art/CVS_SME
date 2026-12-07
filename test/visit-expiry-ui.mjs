@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {createRequire} from "node:module";
+const require=createRequire(import.meta.url);
+const {chromium}=require(process.env.PLAYWRIGHT_PATH||"playwright");
+const index=readFileSync(new URL("../index.html",import.meta.url),"utf8");
+const css=readFileSync(new URL("../Tools/cvs-appearance.css",import.meta.url),"utf8");
+const ui=readFileSync(new URL("../Tools/visit-expiry-ui.js",import.meta.url),"utf8");
+const start=index.indexOf('<div class="set-card visit-marker-settings"');
+const end=index.indexOf('<div class="set-card">',start+1);
+const html=index.slice(start,end);
+const browser=await chromium.launch({headless:true});
+try{
+ const page=await browser.newPage({viewport:{width:360,height:800}});
+ await page.route("http://localhost:8426/**",route=>route.fulfill({contentType:"text/html",body:'<!doctype html><meta charset="utf-8"><style>:root{--cvs-surface:white;--cvs-muted:#555;--cvs-text:#222;--cvs-line:#ccc}'+css+'</style>'+html+'<script>'+ui+'</script>'}));
+ await page.goto("http://localhost:8426/");
+ const card=page.locator("#visitMarkerSettings");
+ assert.equal(await card.isVisible(),false);
+ await page.evaluate(()=>CVSVisitExpiryUI.loadControls([{visited:true,lastVisitedDate:"2026-12-07"}]));
+ assert.equal(await card.isVisible(),false);
+ const states=await page.evaluate(()=>{
+  const day=new Date("2026-12-09T17:00:00Z"),f=(visited,date,limit,settings)=>CVSVisitExpiryUI.markerState({visited,lastVisitedDate:date,visitExpiryDays:limit},day,settings);
+  return [f(false,"2026-12-07",3),f(true,"2026-12-10",3),f(true,"2026-12-09",3),f(true,"2026-12-08",3),f(true,"2026-12-07",3),f(true,"2026-02-30",3),f(true,"2026-12-08",0),f(true,"2026-12-07",3,{warningDays:0,color:"yellow"})];
+ });
+ assert.deepEqual(states.map(x=>x.kind),["unvisited","visited","visited","warning","warning","visited","visited","visited"]);
+ assert.equal(states[3].overdue,false);assert.equal(states[4].overdue,true);
+ await page.evaluate(()=>CVSVisitExpiryUI.loadControls([{visited:true,visitExpiryDays:3}]));
+ assert.equal(await card.isVisible(),true);
+ assert.equal(await page.locator("#visitWarningDays").inputValue(),"1");
+ await page.locator("#visitWarningDays").selectOption("2");await page.locator("#visitWarningColor").selectOption("orange");
+ assert.match(decodeURIComponent(await page.locator("#visitWarningPreview").getAttribute("src")),/#f97316/);
+ await page.evaluate(()=>CVSVisitExpiryUI.saveControls());
+ await page.reload();await page.evaluate(()=>CVSVisitExpiryUI.loadControls([{visitExpiryDays:3}]));
+ assert.equal(await page.locator("#visitWarningDays").inputValue(),"2");assert.equal(await page.locator("#visitWarningColor").inputValue(),"orange");
+ const icon=await page.evaluate(()=>CVSVisitExpiryUI.icon({icon:args=>args},"#f97316"));
+ assert.deepEqual(icon.iconSize,[25,41]);assert.deepEqual(icon.iconAnchor,[12,41]);assert.match(decodeURIComponent(icon.iconUrl),/#f97316/);
+ await page.evaluate(()=>CVSVisitExpiryUI.loadControls([{visited:true}]));
+ assert.equal(await card.isVisible(),false);
+ console.log("visit-expiry-ui PASS: real UI module in Chromium, server scope, date thresholds, overdue stays visited, color settings and persistence, SVG dimensions");
+}finally{await browser.close()}

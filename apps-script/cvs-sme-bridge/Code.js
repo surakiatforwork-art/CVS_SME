@@ -18,6 +18,7 @@ function doGet() {
   return json_({
     ok: true,
     service: 'cvs-sme-bridge',
+    visitExpiryBatchVersion:1,
     configured: !!(p.getProperty('SPREADSHEET_ID') && p.getProperty('BRIDGE_SECRET')),
   });
 }
@@ -112,6 +113,7 @@ function dispatch_(action, p, requestId) {
     case 'getPlaces': return getPlaces_(p.sheet);
     case 'markVisited': return markVisited_(p.sheet, p.id, p.baseVersion);
     case 'resetVisitedAll': return resetVisitedAll_(p.sheet);
+    case 'expireVisitsBatch': return expireVisitsBatch_(p.sheet, p.targets);
     case 'saveNoted': return saveNoted_(p.sheet, p.id, p.noted, p.baseVersion);
     case 'updateRoute': return updateRoute_(p.sheet, p.id, p.route, p.baseVersion);
     case 'updateLocation': return updateLocation_(p.sheet, p.id, p.lat, p.lng, p.baseVersion);
@@ -125,7 +127,7 @@ function dispatch_(action, p, requestId) {
 
 function isMutation_(action) {
   return ['markVisited','resetVisitedAll','saveNoted','updateRoute','updateLocation',
-    'saveReportConfigBulk'].indexOf(action) !== -1;
+    'saveReportConfigBulk','expireVisitsBatch'].indexOf(action) !== -1;
 }
 
 function withLock_(fn) {
@@ -336,6 +338,66 @@ function markVisited_(sheetName, id, baseVersion) {
     lastVisitedDate:cLast ? today : '',visitVersion:targetVersion};
 }
 
+// Only an explicitly supported project sheet. The signed caller supplies exact old/new
+// versions. Per-row compare-and-set is retry-safe even after a partial response.
+function expireVisitsBatch_(sheetName, targets) {
+  if (!['CVSE25', 'CVSE20', 'CVSE19', 'CVSE21', 'CVSE22', 'CVSE23', 'CVSE26', 'CVSE27', 'CVSE29', 'CVSE30', 'CVSE24', 'CVSE28'].includes(sheetName) || !Array.isArray(targets) || targets.length<1 || targets.length>8) {
+    return {ok:false,error:'EXPIRY_SCOPE_REJECTED'};
+  }
+  const today=Utilities.formatDate(new Date(),BRIDGE.TIMEZONE,'yyyy-MM-dd');
+  const ids=new Set();
+  for (const t of targets) {
+    const d=t && t.date;
+    const ms=typeof d==='string' && /^\d{4}-\d{2}-\d{2}$/.test(d) ? Date.parse(d+'T00:00:00Z') : NaN;
+    if (!t || t.sheet!==sheetName || typeof t.id!=='string' || !t.id || ids.has(t.id) ||
+        !isFinite(ms) || new Date(ms).toISOString().slice(0,10)!==d || d>=today ||
+        t.baseVersion!==digestKey_('1|'+d) || t.targetVersion!==digestKey_('0|'+d)) {
+      return {ok:false,error:'EXPIRY_INVALID_TARGET'};
+    }
+    ids.add(t.id);
+  }
+  const s=sheet_(sheetName),m=headerMap_(s);
+  const cId=must_(m,['list','id']),cVisited=must_(m,['visited','visit','done']);
+  const cLast=must_(m,['lastvisiteddate','last_visited_date','visited_date','last_visit_date']);
+  const n=Math.max(0,s.getLastRow()-BRIDGE.DATA_START_ROW+1);
+  const keys=n?s.getRange(BRIDGE.DATA_START_ROW,cId,n,1).getValues():[];
+  const index=new Map();
+  keys.forEach((v,i)=>{const key=str_(v[0]);index.set(key,index.has(key)?null:i+BRIDGE.DATA_START_ROW);});
+  const results=[];
+  let touched=false;
+  for(const t of targets){
+    const row=index.get(t.id);
+    if(!row || str_(s.getRange(row,cId).getValue())!==t.id){
+      results.push({id:t.id,status:'missing'});continue;
+    }
+    const read=()=>{
+      const visited=visited_(s.getRange(row,cVisited).getValue());
+      const lastVisitedDate=ymd_(s.getRange(row,cLast).getValue());
+      return {visited,lastVisitedDate,visitVersion:digestKey_((visited?1:0)+'|'+lastVisitedDate)};
+    };
+    let current=read();
+    if(current.visitVersion===t.targetVersion){
+      results.push({id:t.id,status:'already',...current});touched=true;continue;
+    }
+    if(current.visitVersion!==t.baseVersion || !current.visited || current.lastVisitedDate!==t.date){
+      results.push({id:t.id,status:'conflict',...current});continue;
+    }
+    // Check the identity again immediately before the single visited-cell write.
+    if(str_(s.getRange(row,cId).getValue())!==t.id){
+      results.push({id:t.id,status:'missing'});continue;
+    }
+    s.getRange(row,cVisited).setValue(0);
+    SpreadsheetApp.flush();
+    current=read();
+    if(str_(s.getRange(row,cId).getValue())!==t.id){results.push({id:t.id,status:'missing'});continue;}
+    if(current.visitVersion!==t.targetVersion){results.push({id:t.id,status:'conflict',...current});continue;}
+    recordFieldTime_(sheetName,t.id,'visit',t.targetVersion,new Date().toISOString());
+    results.push({id:t.id,status:'applied',...current});touched=true;
+  }
+  if(touched)bumpRev_(sheetName);
+  return {ok:true,results};
+}
+
 function resetVisitedAll_(sheetName) {
   const s = sheet_(sheetName), m = headerMap_(s);
   const cVisited = must_(m,['visited','visit','done']);
@@ -539,6 +601,7 @@ function buildFreshSheetSnapshot_() {
     }));
   return {
     complete:true,
+    visitExpiryBatchVersion:1,
     generatedAt:new Date().toISOString(),
     teams:teams,
     reportConfigSets:freshReportConfigSetsForSnapshot_()
@@ -644,6 +707,8 @@ function cleanupIdempotencyProps_(props, nowMs) {
 
 function runMutation_(action, params, requestId) {
   return withLock_(() => {
+    // Expiry retries are conditional per row, not a cached whole-batch receipt.
+    if(action==='expireVisitsBatch')return dispatch_(action,params,requestId);
     const props = PropertiesService.getScriptProperties();
     cleanupIdempotencyProps_(props, Date.now());
     const key = 'IDEMP_' + digestKey_(requestId);

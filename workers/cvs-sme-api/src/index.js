@@ -1,3 +1,6 @@
+import { observeVisitExpiry, expiryPolicy } from "./visit-expiry.js";
+import { queueExpiredVisits, projectExpiryPrefix, AUTO_ACTION } from "./visit-expiry-write.js";
+
 const JSON_HEADERS = {
   "content-type": "application/json; charset=utf-8",
   "cache-control": "no-store",
@@ -245,6 +248,7 @@ async function getStores(env, teamId) {
 
   let visited = 0;
   let revision = "";
+  const cycle=expiryPolicy(env);
   const stores = results.map(row => {
     if (Number(row.visited) === 1) visited++;
     if (!revision || String(row.updated_at) > revision) revision = String(row.updated_at);
@@ -265,6 +269,7 @@ async function getStores(env, teamId) {
       visited: Number(row.visited) === 1,
       lastVisitedDate: row.last_visited_date || "",
       visitVersion: row.visit_version,
+      ...(cycle?.mode==="ON" && cycle.teamId===teamId ? {visitExpiryDays:cycle.days} : {}),
     };
   });
 
@@ -924,6 +929,18 @@ async function runSyncCycle(env, trigger = "scheduled", force = false) {
       if (!inbound || inbound.ok !== true) {
         throw new Error(inbound?.error || "SHEET_PULL_FAILED");
       }
+      let visitExpiry = null;
+      if (trigger === "scheduled" && ["DRY_RUN","ON"].includes(env.VISIT_EXPIRY_MODE)) {
+        try {
+          visitExpiry = env.VISIT_EXPIRY_MODE==="ON"
+            ? await queueExpiredVisits(env,new Date(),hashVersion,inbound.visitExpiryBatchVersion===1)
+            : await observeVisitExpiry(env);
+        } catch (error) {
+          // Observation must never interrupt normal inbound/outbound sync.
+          visitExpiry = {mode:env.VISIT_EXPIRY_MODE,error:"OBSERVATION_FAILED"};
+          console.warn("Visit expiry observation failed");
+        }
+      }
       const fixedBefore = await reconcileReportConfigConflicts(env);
       // Bound bridge calls (including redirects and readback) to fit free-tier subrequest limits.
       const outbound = await processOutbox(env, 3, trigger === "manual");
@@ -955,6 +972,7 @@ async function runSyncCycle(env, trigger = "scheduled", force = false) {
         pending:Number(counts.pending || 0)+Number(counts.error || 0),
         conflicts:Number(counts.dead || 0),
         reportConfigLww,
+        ...(visitExpiry ? {visitExpiry} : {}),
       };
       await env.DB.prepare(
         "UPDATE sync_runs SET status='done',finished_at=?,summary_json=? WHERE id=?"
@@ -1032,6 +1050,12 @@ async function processOutbox(env, limit = 10, forceDue = false) {
       if (!job) break;
       if (!forceDue && String(job.next_attempt_at || "") > due) break;
 
+      if(job.action===AUTO_ACTION){
+        const result=await projectExpiryPrefix(env,job,due,forceDue,bridgeCall,hashVersion);
+        processed+=result.processed;
+        if(result.stop)break;
+        continue;
+      }
       const claimedAt = new Date().toISOString();
       const claim = await env.DB.prepare(
         `UPDATE sync_outbox SET status='processing',updated_at=?
@@ -1166,7 +1190,7 @@ async function pullFreshSheetSnapshot(env, force = false) {
   if (!response.ok || result?.ok !== true) {
     throw new Error("Internal Sheet reconciliation failed: " + text.slice(0,500));
   }
-  return result;
+  return {...result,visitExpiryBatchVersion:payload.visitExpiryBatchVersion===1?1:0};
 }
 
 function bridgeConfigured_(env) {
@@ -1357,7 +1381,7 @@ function outboxField_(action) {
   if (action === "saveNoted") return "noted";
   if (action === "updateRoute") return "route";
   if (action === "updateLocation") return "location";
-  if (action === "markVisited" || action === "resetVisitedAll") return "visit";
+  if (action === "markVisited" || action === "resetVisitedAll" || action===AUTO_ACTION) return "visit";
   if (action === "saveReportConfigBulk") return "reportConfig";
   return "";
 }
@@ -1595,6 +1619,13 @@ async function handleSheetSnapshot(request, env) {
           if (!blocked || incoming === String(old[shadow] || "") ||
               incoming === String(old[local] || "")) continue;
           const key=storeFieldKey_(teamId,id,field);
+          const allJobs=fieldJobs.get(key)||[];
+          if(field==="visit" && allJobs.length && allJobs.every(j=>j.action===AUTO_ACTION) &&
+              !blockers.has(storeFieldKey_(teamId,"*","visit"))){
+            sheetWinningKeys.add(key);sourceWins.add(field);
+            supersedeIds.push(...allJobs.filter(j=>j.status==="dead").map(j=>Number(j.id)));
+            continue;
+          }
           const jobs=(fieldJobs.get(key)||[])
             .filter(j=>j.status==="pending" || j.status==="error");
           const latest=jobs.reduce((a,b)=>!a || String(b.created_at||"")>String(a.created_at||"")?b:a,null);

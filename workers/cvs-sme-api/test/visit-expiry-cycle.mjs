@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import {DatabaseSync} from "node:sqlite";
+import {readFileSync,readdirSync} from "node:fs";
+import {createHash} from "node:crypto";
+import worker from "../src/index.js";
+import {bangkokCalendarDate} from "../src/visit-expiry.js";
+const db=new DatabaseSync(":memory:");
+const dir=new URL("../migrations/",import.meta.url);
+for(const f of readdirSync(dir).filter(x=>x.endsWith(".sql")).sort())db.exec(readFileSync(new URL(f,dir),"utf8"));
+const DB={prepare(sql){return {sql,args:[],bind(...args){this.args=args;return this},async all(){return {results:db.prepare(sql).all(...this.args)}},async first(){return db.prepare(sql).get(...this.args)},async run(){return {meta:{changes:Number(db.prepare(sql).run(...this.args).changes)}}}}},async batch(stmts){db.exec("BEGIN");try{const r=stmts.map(s=>({meta:{changes:Number(db.prepare(s.sql).run(...s.args).changes)}}));db.exec("COMMIT");return r}catch(e){db.exec("ROLLBACK");throw e}}};
+const hash=s=>createHash("sha256").update(s).digest("base64url").slice(0,32);
+const date=n=>bangkokCalendarDate(new Date(Date.now()-n*86400000));
+const store=(id,age)=>({id,name:"Store "+id,locationRaw:"13.7,100.5",account:"LAWSON",number:id,account_name:"Branch",noted:"do not change",route:"5",visited:true,lastVisitedDate:date(age)});
+const teams=[{teamId:"CVSE20",name:"CVSE20",stores:[store("01",5),store("02",3),store("03",2),store("04",0)]},{teamId:"OTHER_FIXTURE",name:"OTHER_FIXTURE",stores:[store("01",7)]}];
+const env={DB,SERVICE_API_TOKEN:"fixture-service-token",SHEET_SYNC_SECRET:"test-only-sheet",BRIDGE_URL:"https://bridge.test",BRIDGE_SECRET:"test-only-bridge",SESSION_SECRET:"test-only-session",ADMIN_ACCESS_CODE:"test-only-admin",ENABLE_ADMIN_MUTATIONS:"1",ALLOWED_TEAMS:"CVSE20,OTHER_FIXTURE",ALLOWED_REPORT_ACCOUNTS:"LAWSON",VISIT_EXPIRY_MODE:"ON",VISIT_EXPIRY_TEAM:"CVSE20",VISIT_EXPIRY_DAYS:"3",VISIT_EXPIRY_BATCH_SIZE:"5"};
+let capable=false,actions=[],expiryCount=0;
+const original=globalThis.fetch;
+globalThis.fetch=async (_url,opts)=>{
+ const body=JSON.parse(opts.body);actions.push(body.action);
+ if(body.action==="getFreshSheetSnapshot")return new Response(JSON.stringify({complete:true,generatedAt:new Date().toISOString(),...(capable?{visitExpiryBatchVersion:1}:{}),teams,reportConfigSets:[]}),{status:200});
+ if(body.action==="expireVisitsBatch"){
+  assert.equal(body.params.sheet,"CVSE20");expiryCount++;
+  return new Response(JSON.stringify({ok:true,results:body.params.targets.map(t=>{
+   const p=teams[0].stores.find(s=>s.id===t.id);
+   assert.ok(p);assert.equal(t.baseVersion,hash((p.visited?1:0)+"|"+p.lastVisitedDate));
+   p.visited=false;return {id:p.id,status:"applied",visited:false,lastVisitedDate:p.lastVisitedDate,visitVersion:hash("0|"+p.lastVisitedDate)};
+  })}),{status:200});
+ }
+ if(body.action==="markVisited"){
+  const t=body.params,p=teams[0].stores.find(s=>s.id===t.id);
+  assert.equal(t.sheet,"CVSE20");
+  assert.equal(t.baseVersion,hash((p.visited?1:0)+"|"+p.lastVisitedDate));
+  p.visited=true;p.lastVisitedDate=date(0);
+  assert.equal(t.targetVersion,hash("1|"+p.lastVisitedDate));
+  return new Response(JSON.stringify({ok:true,visited:true,lastVisitedDate:p.lastVisitedDate,visitVersion:t.targetVersion}),{status:200});
+ }
+ throw Error("Unexpected bridge action "+body.action);
+};
+async function cycle(){
+ let waiting;await worker.scheduled({scheduledTime:Date.parse("2026-12-10T02:00:00Z")},env,{waitUntil(p){waiting=p}});
+ const res=await waiting;assert.equal(res.ok,true,JSON.stringify(res));return res;
+}
+try{
+ const r=await cycle();
+ assert.equal(r.visitExpiry.deferred,"BRIDGE_NOT_READY");assert.equal(expiryCount,0);
+ capable=true;
+ const r2=await cycle();
+ assert.equal(r2.visitExpiry.queued,2,JSON.stringify(r2));assert.equal(r2.outbound.processed,2);
+ assert.equal(expiryCount,1);assert.equal(r2.pending,0);
+ const rows=db.prepare("SELECT * FROM stores ORDER BY team_id,store_id").all();
+ assert.deepEqual(rows.map(x=>[x.team_id,x.store_id,x.visited]),[["CVSE20","01",0],["CVSE20","02",0],["CVSE20","03",1],["CVSE20","04",1],["OTHER_FIXTURE","01",1]]);
+ assert.ok(rows.every(x=>x.visit_version===x.sheet_visit_version && x.noted==="do not change"&&x.route==="5"));
+ assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE event_type='visit_expired' AND team_id='CVSE20'").get().n,2);
+ // Continuous mode must verify the previous batch after an actual fresh
+ // snapshot. A stale Sheet reversal must block further automatic writes.
+ env.VISIT_EXPIRY_PILOT_BUDGET="CONTINUOUS";
+ teams[0].stores[0].visited=true;
+ const stale=await cycle();
+ assert.equal(stale.visitExpiry.deferred,"PREVIOUS_BATCH_UNVERIFIED",JSON.stringify(stale));
+ assert.equal(stale.visitExpiry.previousBatch,2);
+ assert.equal(stale.visitExpiry.verified,1);
+ assert.equal(expiryCount,1);
+ teams[0].stores[0].visited=false;
+ const restored=await cycle();
+ assert.equal(restored.visitExpiry.verified,2);
+ assert.equal(restored.visitExpiry.queued,0);
+ const before=JSON.stringify(db.prepare("SELECT * FROM stores ORDER BY team_id,store_id").all());
+ const r3=await cycle();assert.equal(r3.visitExpiry.queued,0);assert.equal(expiryCount,1);
+ assert.equal(JSON.stringify(db.prepare("SELECT * FROM stores ORDER BY team_id,store_id").all()),before);
+ // Verify the real public API can revisit an expired store and the normal
+ // outbox projects it using the new reset version. No real data/network used.
+ const headers={authorization:"Bearer fixture-service-token","content-type":"application/json","Idempotency-Key":"fixture-revisit-01"};
+ const api=async(path,method="GET")=>{
+  const response=await worker.fetch(new Request("https://api.test"+path,{method,headers,...(method==="POST"?{body:"{}"}:{})}),env,{waitUntil(){}});
+  const body=await response.json();assert.equal(response.status,200,JSON.stringify(body));return body;
+ };
+ const path="/v1/teams/CVSE20/stores";
+ const initial=await api(path);
+ assert.equal(initial.visited,2);assert.equal(initial.remaining,2);
+ assert.equal(initial.stores.find(x=>x.id==="01").visited,false);
+ assert.equal(initial.stores.find(x=>x.id==="01").visitExpiryDays,3);
+ const visited=await api(path+"/01/visits","POST");
+ assert.equal(visited.visited,true);assert.equal(visited.lastVisitedDate,date(0));
+ const retry=await api(path+"/01/visits","POST");assert.deepEqual(retry,visited);
+ const updated=await api(path);assert.equal(updated.visited,3);assert.equal(updated.remaining,1);
+ const r4=await cycle();
+ assert.equal(r4.visitExpiry.queued,0);assert.equal(r4.outbound.processed,1);
+ assert.equal(teams[0].stores[0].visited,true);assert.equal(teams[0].stores[0].lastVisitedDate,date(0));
+ const revisited=db.prepare("SELECT * FROM stores WHERE team_id='CVSE20' AND store_id='01'").get();
+ assert.equal(revisited.visited,1);assert.equal(revisited.visit_version,revisited.sheet_visit_version);
+ assert.equal(revisited.noted,"do not change");
+ const r5=await cycle();assert.equal(r5.visitExpiry.queued,0);
+ assert.equal(expiryCount,1);
+ console.log("visit-expiry-cycle PASS: scheduled reset, next-hour reconciliation, real fixture API revisit/idempotency, normal projection, counters, no unrelated store writes");
+}finally{globalThis.fetch=original;db.close();}

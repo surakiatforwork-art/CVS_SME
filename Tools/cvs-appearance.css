@@ -679,3 +679,16 @@ button[disabled]{cursor:not-allowed}
   background:var(--cvs-native-active);color:var(--cvs-accent);
  }
 }
+
+@media screen{
+ .visit-marker-settings[hidden]{display:none!important}
+ .visit-marker-controls{display:grid;grid-template-columns:minmax(0,1fr) 72px;gap:14px;align-items:center}
+ .visit-marker-fields{display:grid;gap:7px;min-width:0}
+ .visit-marker-fields label{font-size:12px;color:var(--cvs-muted)}
+ .visit-marker-fields select{width:100%;min-height:40px;border:1px solid var(--cvs-line);border-radius:8px;background:var(--cvs-surface);color:var(--cvs-text);padding:6px 8px;font:inherit}
+ .visit-marker-preview{display:grid;justify-items:center;gap:7px}
+ .visit-marker-preview small{font-size:11px;color:var(--cvs-muted)}
+ .marker-visit-warning{filter:drop-shadow(0 1px 1px #0004)}
+ .cvs-store-popup .visit-warning-label{color:#896100!important}
+ [data-cvs-theme="dark"] .cvs-store-popup .visit-warning-label{color:#facc15!important}
+}

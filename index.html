@@ -1774,6 +1774,22 @@
         </div>
         <p class="store-copy-preview" aria-live="polite"><span>ตัวอย่าง</span><output id="storeCopyPreview"></output></p>
       </div>
+      <div class="set-card visit-marker-settings" id="visitMarkerSettings" hidden>
+        <div class="set-h">
+          <strong>สีหมุดก่อนรีเซ็ต Visited</strong>
+          <small id="visitExpiryPolicyText"></small>
+        </div>
+        <div class="visit-marker-controls">
+          <div class="visit-marker-fields">
+            <label for="visitWarningDays">แจ้งเตือนล่วงหน้า</label>
+            <select id="visitWarningDays"><option value="0">ปิดการแจ้งเตือนสี</option><option value="1">1 วัน</option><option value="2">2 วัน</option></select>
+            <label for="visitWarningColor">สีคาดหมุด</label>
+            <select id="visitWarningColor"><option value="yellow">เหลือง</option><option value="orange">ส้ม</option><option value="violet">ม่วง</option></select>
+          </div>
+          <div class="visit-marker-preview"><img id="visitWarningPreview" alt="ตัวอย่างหมุด" width="30" height="49"><small>ตัวอย่าง</small></div>
+        </div>
+        <p class="cvs-theme-note">ตั้งค่าเฉพาะสีแสดงผลในเครื่อง ไม่เปลี่ยนวันรีเซ็ตที่กำหนดจากระบบกลาง</p>
+      </div>
       <div class="set-card">
         <div class="set-h">
           <strong>Navigation Priority</strong>
@@ -1878,6 +1894,7 @@
 
 <script src="Tools/worker-auth.js"></script>
 <script src="Tools/backend-client.js"></script>
+<script src="Tools/visit-expiry-ui.js"></script>
 <script>
   const CONFIG = {
     API_URL: 'https://script.google.com/macros/s/AKfycbwECEynatTTsTWMMsZh2r3EO5LBQkY4IhSjziXyAxx8kdx8o-ykpZDB3EtSUpUkA_z76Q/exec',
@@ -2446,6 +2463,7 @@
     $('copyStoreNumber').checked = fields.number;
     $('copyStoreName').checked = fields.name;
     updateStoreCopyPreview_();
+    if(window.CVSVisitExpiryUI) window.CVSVisitExpiryUI.loadControls(PLACES);
 
     $('setOverlay').classList.add('show');
     $('setOverlay').setAttribute('aria-hidden','false');
@@ -2466,6 +2484,7 @@
     if(!fields.account && !fields.number && !fields.name){ updateStoreCopyPreview_(); return; }
     var next = { navPriority: v, showWebRoute: $('showWebRoute').checked, gpsMode: gpsMode, saveAndVisit: $('saveAndVisit').checked, storeCopyFields: fields };
     saveSettings_(next);
+    if(window.CVSVisitExpiryUI) window.CVSVisitExpiryUI.saveControls();
     if(!next.showWebRoute) clearWebRoute_();
     if(map) renderMap();
     applyGpsMode_();
@@ -4385,6 +4404,8 @@
         '</div>';
 
       var lastTextMap = formatLastVisited(p.lastVisitedDate);
+      var markerState = window.CVSVisitExpiryUI ? window.CVSVisitExpiryUI.markerState(p) : {kind:p.visited?"visited":"unvisited"};
+      var visitWarning = markerState.kind === "warning";
 
       var popup =
         '<div class="map-popup-body" data-id="' + escapeHtml(p.id) + '">' +
@@ -4392,7 +4413,7 @@
           '<button class="map-copy-store" type="button" data-id="' + escapeHtml(p.id) + '" aria-label="คัดลอกข้อมูลร้าน" title="คัดลอกข้อมูลร้าน">⧉</button>' +
         '</div>' +
         '<div style="font-size:12px;color:#3b6760;margin-top:4px;">🗓️ ไปล่าสุด: ' + escapeHtml(lastTextMap) + '</div>' +
-        (p.visited ? '<div style="font-size:12px;color:#64748b;margin-top:4px;font-weight:900;">ไปแล้ว</div>' : '') +
+        (p.visited ? '<div class="'+(visitWarning?'visit-warning-label':'')+'" style="font-size:12px;color:#64748b;margin-top:4px;font-weight:900;">'+(visitWarning?(markerState.overdue?'รอรีเซ็ต':'ใกล้ครบกำหนด'):'ไปแล้ว')+'</div>' : '') +
         '<div class="map-actions">' + navHtml + reportHtml + doneHtml + '</div>' + editHtml +
         '</div>';
 
@@ -4400,13 +4421,13 @@
         ? {
           renderer: placesCanvasRenderer,
           radius: p.visited ? 8 : 9,
-          color: p.visited ? '#64748b' : '#1677d2',
+          color: visitWarning ? markerState.color : (p.visited ? '#64748b' : '#1677d2'),
           weight: 3,
           opacity: .96,
           fillColor: p.visited ? '#94a3b8' : '#2f8df4',
           fillOpacity: .94
         }
-        : (p.visited ? { icon: new L.Icon.Default({ className: 'marker-visited' }) } : {});
+        : (visitWarning ? { icon: window.CVSVisitExpiryUI.icon(L,markerState.color) } : (p.visited ? { icon: new L.Icon.Default({ className: 'marker-visited' }) } : {}));
       var mk = MAP_MARKER_RENDERER.mode === 'canvas'
         ? L.circleMarker([p.lat, p.lng], markerOptions)
         : L.marker([p.lat, p.lng], markerOptions);
