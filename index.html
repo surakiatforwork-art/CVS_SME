@@ -5374,7 +5374,7 @@
   function refreshAfterAdminExpiry_(){
     var signal;
     try{signal=JSON.parse(localStorage.getItem('PT_CVS_ADMIN_EXPIRY_SYNC_V1')||'null');}catch(e){return;}
-    if(!signal || signal.teamId!==String(CURRENT_SHEET||'') || !signal.nonce ||
+    if(!signal || (signal.teamId!=='ALL' && signal.teamId!==String(CURRENT_SHEET||'')) || !signal.nonce ||
        signal.nonce===ADMIN_EXPIRY_SIGNAL_SEEN_ || PENDING.size ||
        document.visibilityState==='hidden' || navigator.onLine===false)return;
     if(AUTO_REFRESH_PROMISE || REFRESH_PROMISE)return;

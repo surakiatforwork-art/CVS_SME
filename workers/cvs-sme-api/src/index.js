@@ -269,7 +269,7 @@ async function getStores(env, teamId) {
       visited: Number(row.visited) === 1,
       lastVisitedDate: row.last_visited_date || "",
       visitVersion: row.visit_version,
-      ...(cycle?.mode==="ON" && cycle.teamId===teamId ? {visitExpiryDays:cycle.days} : {}),
+      ...(cycle?.mode==="ON" && cycle.teamIds.includes(teamId) ? {visitExpiryDays:cycle.days} : {}),
     };
   });
 

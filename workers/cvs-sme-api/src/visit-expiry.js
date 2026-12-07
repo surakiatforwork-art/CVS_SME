@@ -30,10 +30,11 @@ function dayNumber(value) {
 }
 export function expiryPolicy(env) {
   if (!["DRY_RUN","ON"].includes(env.VISIT_EXPIRY_MODE)) return null;
-  // Explicit single-sheet selection, constrained to the project allowlist.
+  // ALL is an explicit selection of the project allowlist, never arbitrary sheets.
   const teamId=String(env.VISIT_EXPIRY_TEAM||"");
-  if(!supportedExpiryTeam(teamId))return null;
-  if(env.ALLOWED_TEAMS && !String(env.ALLOWED_TEAMS).split(",").map(x=>x.trim()).includes(teamId))return null;
+  const allowed=SUPPORTED_TEAMS.filter(t=>!env.ALLOWED_TEAMS || String(env.ALLOWED_TEAMS).split(",").map(x=>x.trim()).includes(t));
+  const teamIds=teamId==="ALL"?allowed:allowed.filter(t=>t===teamId);
+  if(!teamIds.length)return null;
   const raw=String(env.VISIT_EXPIRY_DAYS ?? "3");
   if (!/^\d+$/.test(raw)) return null;
   const days=Number(raw);
@@ -45,7 +46,7 @@ export function expiryPolicy(env) {
   const continuous=rawBudget==="CONTINUOUS";
   const budget=continuous?0:Number(rawBudget);
   if(mode==="ON" && !continuous && (!Number.isInteger(budget) || budget<1 || budget>5000))return null;
-  return {teamId,days,mode,batchSize,budget,continuous};
+  return {teamId,teamIds,days,mode,batchSize,budget,continuous};
 }
 export function summarizeVisitExpiry(rows, policy, now = new Date()) {
   const today=bangkokCalendarDate(now);
@@ -76,9 +77,19 @@ export function eligibleVisitRows(rows,policy,now=new Date()){
       row.visit_version && row.visit_version===row.sheet_visit_version;
   });
 }
+export async function scanExpiryTeams(env,policy,now=new Date()){
+  const {results=[]}=await env.DB.prepare(VISIT_EXPIRY_SELECT.replace("SELECT s.store_id","SELECT s.team_id, s.store_id").replace("s.team_id=?","s.team_id IN (SELECT value FROM json_each(?))")).bind(JSON.stringify(policy.teamIds)).all();
+  return policy.teamIds.map(teamId=>summarizeVisitExpiry(results.filter(r=>r.team_id===teamId),{...policy,teamId},now));
+}
+export function aggregateExpiry(policy,teams){
+  const sum={mode:policy.mode,teamId:"ALL",teamIds:policy.teamIds,teams,continuous:policy.continuous,expiryDays:policy.days,queued:0};
+  for(const k of ["examined","eligible","notDue","invalidDate","futureDate","blocked","versionMismatch"])sum[k]=teams.reduce((n,t)=>n+Number(t[k]||0),0);
+  return sum;
+}
 export async function observeVisitExpiry(env, now = new Date()) {
   const policy=expiryPolicy(env);
   if(!policy || policy.mode!=="DRY_RUN") return null;
+  if(policy.teamId==="ALL")return aggregateExpiry(policy,await scanExpiryTeams(env,policy,now));
   const {results=[]}=await env.DB.prepare(VISIT_EXPIRY_SELECT).bind(policy.teamId).all();
   return summarizeVisitExpiry(results,policy,now);
 }

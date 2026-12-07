@@ -45,5 +45,15 @@ try{
  assert.equal(await m.evaluate(()=>refreshes),0);
  await m.evaluate(()=>{PENDING.clear();refreshAfterAdminExpiry_();});
  assert.equal(await m.evaluate(()=>refreshes),1);
+ const all=await a.evaluate(async()=>{
+  let n=0;
+  return (await CVSAdminExpiry.run(async()=>{
+   n++;
+   return {ok:true,visitExpiry:{mode:"ON",teamId:"ALL",continuous:true,eligible:n===1?7:2,queued:n===1?5:2,availableRemaining:n===1?2:0},outbound:{processed:n===1?5:2},pending:0,conflicts:1};
+  })).adminExpiry;
+ });
+ assert.equal(all.queued,7);assert.equal(all.rounds,2);assert.equal(all.remaining,0);
+ await m.waitForFunction(()=>refreshes===2);
+ await m.evaluate(()=>{CURRENT_SHEET="OTHER";refreshAfterAdminExpiry_();});
  console.log("admin expiry sync PASS: 86 eligible/18 bounded rounds, no duplicate click, blocked/pending/pilot/no-progress/failed projection/error/limit, cross-tab scope and pending protection");
 }finally{await browser.close();}

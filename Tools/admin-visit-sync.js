@@ -8,8 +8,8 @@
  }
  // Keep the original server-side batch, authorization, lease and conflict checks.
  // Do not retry ambiguous failures or spin on a blocked/no-progress result.
- async function run(syncNow,onProgress=function(){},maxRounds=40){
-  const limit=Math.max(1,Math.min(40,count(maxRounds)||1));
+ async function run(syncNow,onProgress=function(){},maxRounds=400){
+  const limit=Math.max(1,Math.min(400,count(maxRounds)||1));
   const totals={processed:0,storesChanged:0,resolved:0,queued:0,rounds:0,remaining:0,reason:"",teamId:""};
   let result=null;
   try{
@@ -31,10 +31,13 @@
     // queued is a D1 transition, not necessarily a completed Sheet projection.
     totals.remaining=Math.max(0,count(e.eligible)-queued);
     if(e.deferred){totals.reason=e.deferred;break;}
-    if(count(result.pending)||count(result.conflicts)||count(result.reportConfigLww?.unresolved)){
+    if(count(result.pending)||(e.teamId!=="ALL" && count(result.conflicts))||count(result.reportConfigLww?.unresolved)){
      totals.reason="SYNC_PENDING_OR_CONFLICT";break;
     }
     if(queued>count(result.outbound?.processed)){totals.reason="PROJECTION_UNCONFIRMED";break;}
+    if(e.teamId==="ALL" && e.availableRemaining===0 && totals.remaining){
+     totals.reason="TEAMS_BLOCKED";break;
+    }
     if(!totals.remaining){
      // A non-eligible visited row may still be blocked or have a bad date.
      if(count(e.blocked)||count(e.versionMismatch)||count(e.invalidDate)||count(e.futureDate))

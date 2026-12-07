@@ -1,5 +1,5 @@
 // Phase 2: bounded, per-store CAS writes; a single bridge call projects a prefix.
-import {expiryPolicy, VISIT_EXPIRY_SELECT, summarizeVisitExpiry, eligibleVisitRows, supportedExpiryTeam} from "./visit-expiry.js";
+import {expiryPolicy, VISIT_EXPIRY_SELECT, summarizeVisitExpiry, eligibleVisitRows, supportedExpiryTeam, scanExpiryTeams, aggregateExpiry} from "./visit-expiry.js";
 export const AUTO_ACTION="expireVisit";
 export const MAX_BATCH=8;
 const pending="('pending','error','processing')";
@@ -17,9 +17,49 @@ export async function verifyPreviousExpiryBatch(env,teamId){
  return {previousBatch:Number(row?.n||0),verified:Number(row?.verified||0)};
 }
 
+// One bounded projection batch per cycle across all teams. Rotate by last
+// successful intent; a blocked team does not starve the other teams.
+async function queueAllTeams(env,policy,now,hashVersion,bridgeReady){
+ const teams=await scanExpiryTeams(env,policy,now),summary=aggregateExpiry(policy,teams);
+ if(!bridgeReady)return {...summary,deferred:"BRIDGE_NOT_READY"};
+ if(!policy.continuous)return {...summary,deferred:"ALL_REQUIRES_CONTINUOUS"};
+ const busy=await env.DB.prepare("SELECT 1 AS busy FROM sync_outbox WHERE status IN "+pending+" LIMIT 1").first();
+ if(busy)return {...summary,deferred:"OUTBOX_BUSY"};
+ // One grouped query for the latest batch gates of every configured team.
+ const {results=[]}=await q(env.DB,
+  "WITH latest AS (SELECT team_id,MAX(created_at) AS at FROM audit_events WHERE event_type='visit_expired' AND origin='scheduled_expiry' AND team_id IN (SELECT value FROM json_each(?)) GROUP BY team_id) SELECT a.team_id,MAX(a.created_at) AS last_at,COUNT(*) AS n,COALESCE(SUM(CASE WHEN o.status='done' AND s.source_active=1 AND s.visit_version=s.sheet_visit_version AND ((s.visited=0 AND s.last_visited_date=json_extract(a.payload_json,'$.before.lastVisitedDate') AND s.visit_version=json_extract(a.payload_json,'$.after.visitVersion')) OR s.last_visited_date>json_extract(a.payload_json,'$.before.lastVisitedDate')) THEN 1 ELSE 0 END),0) AS verified FROM latest l JOIN audit_events a ON a.team_id=l.team_id AND a.created_at=l.at AND a.event_type='visit_expired' AND a.origin='scheduled_expiry' LEFT JOIN stores s ON s.team_id=a.team_id AND s.store_id=a.store_id LEFT JOIN sync_outbox o ON o.team_id=a.team_id AND o.request_id=a.request_id AND o.action='expireVisit' GROUP BY a.team_id",
+  JSON.stringify(policy.teamIds)).all();
+ const gates=new Map(results.map(r=>[r.team_id,r]));
+ const dead=await q(env.DB,"SELECT DISTINCT team_id FROM sync_outbox WHERE action='expireVisit' AND status='dead' AND team_id IN (SELECT value FROM json_each(?))",JSON.stringify(policy.teamIds)).all();
+ const blocked=new Set((dead.results||[]).map(r=>r.team_id));
+ const candidates=[];
+ for(const t of teams){
+  const g=gates.get(t.teamId);
+  if(blocked.has(t.teamId))t.deferred="EXPIRY_CONFLICT";
+  else if(g && Number(g.n)!==Number(g.verified))t.deferred="PREVIOUS_BATCH_UNVERIFIED";
+  if(t.eligible>0 && !t.deferred)candidates.push(t);
+ }
+ candidates.sort((a,b)=>String(gates.get(a.teamId)?.last_at||"").localeCompare(String(gates.get(b.teamId)?.last_at||"")) || a.teamId.localeCompare(b.teamId));
+ if(!candidates.length){
+  if(summary.eligible>0 || teams.some(t=>t.deferred))summary.deferred="TEAMS_BLOCKED";
+  return summary;
+ }
+ const chosen=candidates[0];
+ const batch=await queueExpiredVisits({...env,VISIT_EXPIRY_TEAM:chosen.teamId},now,hashVersion,bridgeReady);
+ Object.assign(chosen,batch);
+ summary.queued=Number(batch?.queued||0);
+ summary.batchTeamId=chosen.teamId;
+ if(batch?.deferred)summary.deferred=batch.deferred;
+ // The browser continues through unblocked teams; the aggregate remaining
+ // count also includes teams that need review.
+ summary.availableRemaining=Math.max(0,teams.filter(t=>!t.deferred).reduce((n,t)=>n+t.eligible,0)-summary.queued);
+ return summary;
+}
+
 export async function queueExpiredVisits(env, now, hashVersion, bridgeReady) {
  const policy=expiryPolicy(env);
  if(!policy || policy.mode!=="ON")return null;
+ if(policy.teamId==="ALL")return queueAllTeams(env,policy,now,hashVersion,bridgeReady);
  const {results=[]}=await q(env.DB,VISIT_EXPIRY_SELECT,policy.teamId).all();
  const summary={...summarizeVisitExpiry(results,policy,now),mode:"ON",queued:0};
  if(!bridgeReady)return {...summary,deferred:"BRIDGE_NOT_READY"};

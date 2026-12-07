@@ -19,9 +19,9 @@ globalThis.fetch=async (_url,opts)=>{
  const body=JSON.parse(opts.body);actions.push(body.action);
  if(body.action==="getFreshSheetSnapshot")return new Response(JSON.stringify({complete:true,generatedAt:new Date().toISOString(),...(capable?{visitExpiryBatchVersion:1}:{}),teams,reportConfigSets:[]}),{status:200});
  if(body.action==="expireVisitsBatch"){
-  assert.equal(body.params.sheet,"CVSE20");expiryCount++;
+  assert.ok(["CVSE20","CVSE25"].includes(body.params.sheet));expiryCount++;
   return new Response(JSON.stringify({ok:true,results:body.params.targets.map(t=>{
-   const p=teams[0].stores.find(s=>s.id===t.id);
+   const p=teams.find(team=>team.teamId===body.params.sheet).stores.find(s=>s.id===t.id);
    assert.ok(p);assert.equal(t.baseVersion,hash((p.visited?1:0)+"|"+p.lastVisitedDate));
    p.visited=false;return {id:p.id,status:"applied",visited:false,lastVisitedDate:p.lastVisitedDate,visitVersion:hash("0|"+p.lastVisitedDate)};
   })}),{status:200});
@@ -121,5 +121,35 @@ try{
  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE event_type='visit_expired'").get().n,2);
  assert.equal(db.prepare("SELECT visited FROM stores WHERE team_id='OTHER_FIXTURE' AND store_id='01'").get().visited,1);
 
+ // Full rollout: all configured teams are examined, but each cycle creates
+ // at most one bounded batch. The same store ID in another team is distinct.
+ env.VISIT_EXPIRY_TEAM="ALL";env.ALLOWED_TEAMS="CVSE20,CVSE25,OTHER_FIXTURE";
+ teams.push({teamId:"CVSE25",name:"CVSE25",stores:[store("01",6),store("02",0)]});
+ teams[0].stores.push(store("05",6));
+ const all1=await manual(token);
+ assert.equal(all1.visitExpiry.teamId,"ALL");
+ assert.equal(all1.visitExpiry.eligible,2);
+ assert.equal(all1.visitExpiry.queued,1);
+ assert.equal(all1.visitExpiry.batchTeamId,"CVSE25");
+ assert.equal(all1.visitExpiry.teams.length,2);
+ assert.equal(all1.visitExpiry.availableRemaining,1);
+ assert.equal(teams.at(-1).stores[0].visited,false);
+ assert.equal(teams[0].stores.at(-1).visited,true);
+ // Stale source on one team blocks that team, not the next healthy team.
+ teams.at(-1).stores[0].visited=true;
+ const all2=await manual(token);
+ assert.equal(all2.visitExpiry.teams.find(t=>t.teamId==="CVSE25").deferred,"PREVIOUS_BATCH_UNVERIFIED");
+ assert.equal(all2.visitExpiry.batchTeamId,"CVSE20");
+ assert.equal(all2.visitExpiry.queued,1);
+ assert.equal(teams[0].stores.at(-1).visited,false);
+ const all3=await cycle();
+ assert.equal(all3.visitExpiry.deferred,"TEAMS_BLOCKED");
+ assert.equal(all3.visitExpiry.queued,0);
+ teams.at(-1).stores[0].visited=false;
+ const all4=await cycle();assert.equal(all4.visitExpiry.eligible,0);assert.equal(all4.visitExpiry.queued,0);
+ const otherPayload=await api("/v1/teams/CVSE25/stores");
+ assert.ok(otherPayload.stores.every(x=>x.visitExpiryDays===3));
+ assert.equal(db.prepare("SELECT visited FROM stores WHERE team_id='OTHER_FIXTURE' AND store_id='01'").get().visited,1);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM audit_events WHERE event_type='visit_expired'").get().n,4);
  console.log("visit-expiry-cycle PASS: admin forced reset, auth/lease, repeat clicks, OFF/scope, scheduled reconciliation, real fixture API revisit/idempotency, normal projection, counters, no unrelated store writes");
 }finally{globalThis.fetch=original;db.close();}
