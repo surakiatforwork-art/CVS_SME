@@ -1475,12 +1475,6 @@
       }
       .map-fab{min-height:44px;padding:7px 11px;font-size:12px}
       .map-history-fab{min-height:48px}
-      body.map-popup-open .map-fab{
-        width:44px;
-        min-width:44px;
-        padding:0;
-      }
-      body.map-popup-open .map-fab-label{display:none}
       .leaflet-popup{ max-width:calc(100vw - (var(--mobileSide) * 2)); }
       .leaflet-popup-content-wrapper{
         max-height:min(42svh, 390px);
@@ -1683,9 +1677,14 @@
       </div>
       <div id="map"></div>
       <div class="map-fab-stack" role="group" aria-label="เครื่องมือแผนที่">
-        <button id="fitPill" class="map-fab" type="button" aria-label="จัดเฟรมให้พอดี" title="จัดเฟรมให้พอดี"><svg class="cvs-icon" data-icon="frame" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg><span class="map-fab-label">จัดเฟรมให้พอดี</span></button>
-        <button id="mePill" class="map-fab" type="button" aria-label="ไปหาตำแหน่งฉัน" title="ไปหาตำแหน่งฉัน"><svg class="cvs-icon" data-icon="locate" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg><span class="map-fab-label">ตำแหน่งของฉัน</span></button>
-        <button id="mapHistoryFab" class="map-fab map-history-fab" type="button" aria-label="เปิดประวัติ Report" title="เปิดประวัติ Report"><svg class="cvs-icon" data-icon="history" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5M12 7v5l3 2"/></svg><span class="map-fab-label">ประวัติ</span></button>
+        <div id="mapFabActions" class="map-fab-actions" aria-hidden="true" inert>
+          <button id="fitPill" class="map-fab" type="button" tabindex="-1" aria-label="จัดเฟรมให้พอดี" title="จัดเฟรมให้พอดี"><svg class="cvs-icon" data-icon="frame" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg><span class="map-fab-label">จัดเฟรมให้พอดี</span></button>
+          <button id="mePill" class="map-fab" type="button" tabindex="-1" aria-label="ไปหาตำแหน่งฉัน" title="ไปหาตำแหน่งฉัน"><svg class="cvs-icon" data-icon="locate" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg><span class="map-fab-label">ตำแหน่งของฉัน</span></button>
+          <button id="mapHistoryFab" class="map-fab map-history-fab" type="button" tabindex="-1" aria-label="เปิดประวัติ Report" title="เปิดประวัติ Report"><svg class="cvs-icon" data-icon="history" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5M12 7v5l3 2"/></svg><span class="map-fab-label">ประวัติ</span></button>
+        </div>
+        <button id="mapFabToggle" class="map-fab map-fab-toggle" type="button" aria-expanded="false" aria-controls="mapFabActions" aria-label="ขยายเครื่องมือแผนที่">
+          <svg class="cvs-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg><span class="map-fab-label">เพิ่มเติม</span>
+        </button>
       </div>
     </section>
   </section>

@@ -700,15 +700,10 @@
       <span class="pill">CVS Report</span>
     </header>
 
-    <div class="card">
-      <div class="label">1) ข้อมูลสาขา</div>
+    <div class="card branch-info-card">
+      <div class="label branch-info-heading">1) ข้อมูลสาขา</div>
 
-      <div class="grid2">
-        <div>
-          <div class="label">วันที่</div>
-          <input id="reportDate" class="field" type="date" />
-        </div>
-
+      <div class="branch-info-grid">
         <div>
           <div class="label">แอคเคาท์</div>
           <select id="account" class="field">
@@ -722,31 +717,29 @@
             <option value="7-ELEVEN">7-ELEVEN</option>
             <option value="TOPS DAILY">TOPS DAILY</option>
           </select>
-          <div class="mini">กด COPY แล้วจะเปิดลิงก์ LINE ของกลุ่มตามแอคเคาท์ให้ทันที</div>
         </div>
-      </div>
-
-      <div class="grid2" style="margin-top:10px">
         <div>
           <div class="label">รหัสสาขา</div>
           <input id="branchCode" class="field" placeholder="-" />
         </div>
-        <div>
+        <div class="branch-wide">
           <div class="label">ชื่อสาขา</div>
           <input id="branchName" class="field" placeholder="-" />
         </div>
-      </div>
-
-      <div class="grid2" style="margin-top:10px">
+        <div>
+          <div class="label">วันที่</div>
+          <input id="reportDate" class="field" type="date" />
+        </div>
         <div>
           <div class="label">สาขาตั้งอยู่บริเวณ</div>
           <select id="locationArea" class="field"></select>
         </div>
-        <div>
+        <div class="branch-wide branch-group-row">
           <div class="label">กลุ่มลูกค้า</div>
           <div id="customerGroup" class="readonlyChip">ทั่วไป</div>
           <div class="mini">ค่าคงที่ตามแพทเทิร์นใหม่</div>
         </div>
+        <div class="mini branch-wide">กด COPY แล้วจะเปิดลิงก์ LINE ของกลุ่มตามแอคเคาท์ให้ทันที</div>
       </div>
 
       <div class="statusBar">

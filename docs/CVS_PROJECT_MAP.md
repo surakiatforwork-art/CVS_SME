@@ -140,3 +140,8 @@ flowchart TD
 - Map controls are a right-aligned vertical stack: fitPill, mePill, mapHistoryFab; all use original event bindings, static SVG icons and theme tokens. GPS request/status remains in the map toolbar. On mobile with an open marker popup, labels collapse to 44px icon buttons; history retains its primary accent. The main header remains 25% of the mobile viewport.
 - Report SKU focus/skip options and report text examples retain literal emoji. UI-only icons elsewhere remain SVG; copied report text, saved IDs, and Prefill/Refresh logic are unchanged.
 - Appearance browser regression now checks both themes across six viewport sizes, FAB ordering, bounds and original handler wiring with spies, and literal report emoji in the real iframe, including regenerated rows.
+
+### Compact map speed dial and branch information
+- The mapFabToggle opens mapFabActions upward and rotates its chevron down; selection, outside pointer press, Escape and leaving map close it. Existing fitPill, mePill and mapHistoryFab IDs/handlers are retained. Collapsed actions are inert and excluded from keyboard navigation.
+- Report branch-info-grid pairs account with branchCode, gives branchName a full row, pairs reportDate with locationArea, and keeps customerGroup and helper text compact. Field IDs, Prefill/Refresh, date policy and saved data semantics unchanged.
+- Appearance regression verifies collapsed/expanded states in both themes across six viewports, original action wiring, keyboard/outside dismissal and branch fields in the actual iframe across five widths.

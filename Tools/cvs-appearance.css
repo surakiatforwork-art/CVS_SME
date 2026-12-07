@@ -240,12 +240,74 @@ button[disabled]{cursor:not-allowed}
  [data-cvs-view="main"] .map-h{padding-block:6px}
  [data-cvs-view="main"] .map-h .pills{width:auto;display:flex;justify-content:flex-end;margin-left:auto}
  [data-cvs-view="main"] #gpsPill{min-height:30px;padding:5px 10px}
- [data-cvs-view="main"] body.map-popup-open .map-fab,
- [data-cvs-view="main"] body.map-popup-open #mapHistoryFab{padding:0;width:44px;min-width:44px}
 }
 @media print{
  :root,:root[data-cvs-theme="dark"]{
   --cvs-header:#fff;--cvs-header-end:#fff;--cvs-header-control:#fff;
   --cvs-brand-panel:#fff;--cvs-brand-line:#aaa;
  }
+}
+
+/* Compact map speed dial. The anchor stays in the same bottom-right position. */
+[data-cvs-view="main"] .map-fab-stack{gap:0}
+[data-cvs-view="main"] .map-fab-actions{
+ position:absolute;bottom:calc(100% + 7px);right:0;
+ display:flex;flex-direction:column;align-items:flex-end;gap:6px;
+ opacity:0;visibility:hidden;pointer-events:none;transform:translateY(9px) scale(.96);
+ transform-origin:bottom right;transition:opacity .16s ease,transform .20s ease,visibility .20s;
+}
+[data-cvs-view="main"] .map-fab-stack.is-expanded .map-fab-actions{
+ opacity:1;visibility:visible;pointer-events:auto;transform:none;
+}
+[data-cvs-view="main"] .map-fab-actions .map-fab{
+ width:fit-content;min-width:0;min-height:40px;height:40px;padding:0 11px;
+ font-size:12px;gap:7px;border-radius:999px;
+}
+[data-cvs-view="main"] .map-fab-actions .cvs-icon{width:17px;height:17px}
+[data-cvs-view="main"] .map-fab-actions #mapHistoryFab{
+ background:var(--cvs-map-fab);color:var(--cvs-accent);border:1px solid var(--cvs-brand-line);
+ min-height:40px;padding:0 11px;
+}
+[data-cvs-view="main"] #mapFabToggle{
+ background:var(--cvs-accent);color:var(--cvs-on-accent);border-color:transparent;
+ min-width:44px;height:44px;min-height:44px;padding:0 12px;gap:6px;
+ font-size:13px;box-shadow:var(--cvs-map-fab-shadow);
+}
+[data-cvs-view="main"] #mapFabToggle .cvs-icon{width:20px;height:20px;transition:transform .20s ease}
+[data-cvs-view="main"] .map-fab-stack.is-expanded #mapFabToggle{width:44px;padding:0}
+[data-cvs-view="main"] .map-fab-stack.is-expanded #mapFabToggle .cvs-icon{transform:rotate(180deg)}
+[data-cvs-view="main"] .map-fab-stack.is-expanded #mapFabToggle .map-fab-label{display:none}
+@media(max-width:720px){
+ [data-cvs-view="main"] body.map-popup-open .map-fab-actions .map-fab{width:fit-content;min-width:0;padding:0 11px}
+ [data-cvs-view="main"] body.map-popup-open .map-fab-actions .map-fab-label,
+ [data-cvs-view="main"] body.map-popup-open #mapFabToggle .map-fab-label{display:inline}
+ [data-cvs-view="main"] body.map-popup-open .map-fab-stack.is-expanded #mapFabToggle .map-fab-label{display:none}
+}
+@media(prefers-reduced-motion:reduce){
+ [data-cvs-view="main"] .map-fab-actions,[data-cvs-view="main"] #mapFabToggle .cvs-icon{transition:none}
+}
+/* Branch information: preserve native controls, IDs and report values. */
+[data-cvs-view="report"] .branch-info-card{padding:12px}
+[data-cvs-view="report"] .branch-info-heading{font-size:14px;margin-bottom:10px}
+[data-cvs-view="report"] .branch-info-grid{
+ display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:8px 10px;
+ align-items:start;
+}
+[data-cvs-view="report"] .branch-info-grid > div{min-width:0}
+[data-cvs-view="report"] .branch-info-grid .branch-wide{grid-column:1/-1}
+[data-cvs-view="report"] .branch-info-grid .label{margin-bottom:4px;font-size:11px;font-weight:600;color:var(--cvs-muted)}
+[data-cvs-view="report"] .branch-info-grid .field{height:40px;min-height:40px;min-width:0;padding:7px 8px;font-size:14px;border-radius:8px}
+[data-cvs-view="report"] .branch-info-grid #reportDate{min-width:0;width:100%}
+[data-cvs-view="report"] .branch-info-grid #account{padding-right:4px;font-size:13px}
+[data-cvs-view="report"] .branch-info-grid .mini{margin-top:0;font-size:11px;line-height:1.4}
+[data-cvs-view="report"] .branch-group-row{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px}
+[data-cvs-view="report"] .branch-info-grid .branch-group-row .label{margin:0}
+[data-cvs-view="report"] .branch-info-grid .readonlyChip{min-height:26px;padding:3px 8px;border-radius:7px;font-size:12px;font-weight:600;background:var(--cvs-accent-soft);color:var(--cvs-accent)}
+[data-cvs-view="report"] .branch-info-grid .branch-group-row .mini{flex:1 1 110px}
+[data-cvs-view="report"] .branch-info-card .statusBar{margin-top:10px}
+@media(max-width:360px){
+ [data-cvs-view="report"] .branch-info-card{padding:10px}
+ [data-cvs-view="report"] .branch-info-grid{gap:7px}
+ [data-cvs-view="report"] .branch-info-grid .field{font-size:13px;padding-inline:6px}
+ [data-cvs-view="report"] .branch-info-grid #account{font-size:12px}
 }

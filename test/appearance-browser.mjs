@@ -48,9 +48,10 @@ try{
  const theme=()=>page.locator('html').getAttribute('data-cvs-theme');
  const colors=()=>page.evaluate(()=>{
    const style=s=>getComputedStyle(document.querySelector(s));
-   return {header:style('header').backgroundImage,body:style('body').backgroundColor,card:style('.item').backgroundColor,report:style('.a-report').backgroundColor,active:style('#tabList').backgroundColor,sync:style('#btnSync').backgroundColor,history:style('#mapHistoryFab').backgroundColor,secondary:style('#fitPill').backgroundColor};
+   return {header:style('header').backgroundImage,body:style('body').backgroundColor,card:style('.item').backgroundColor,report:style('.a-report').backgroundColor,active:style('#tabList').backgroundColor,sync:style('#btnSync').backgroundColor,history:style('#mapFabToggle').backgroundColor,secondary:style('#fitPill').backgroundColor};
  });
  const light=await colors();
+ assert.equal(await page.locator('#mapFabToggle').getAttribute('aria-expanded'),'false');
  assert.ok(light.header.includes('rgb(203, 236, 226)'),JSON.stringify(light));
  assert.equal(light.report,light.sync);assert.equal(light.history,light.sync);
  assert.equal(light.active,light.sync);assert.notEqual(light.card,light.body);
@@ -106,30 +107,81 @@ try{
   const measureStack=()=>page.evaluate(()=>{
    const rect=e=>{const r=e.getBoundingClientRect();return {top:r.top,bottom:r.bottom,left:r.left,right:r.right,width:r.width,height:r.height};};
    const bounds=rect(document.getElementById('map'));
-   const buttons=[...document.querySelectorAll('.map-fab-stack button')].map(e=>({...rect(e),id:e.id,icons:e.querySelectorAll('svg').length}));
-   return {bounds,buttons};
+   const buttons=[...document.querySelectorAll('.map-fab-actions button')].map(e=>({...rect(e),id:e.id,icons:e.querySelectorAll('svg').length}));
+   const toggle=rect(document.getElementById('mapFabToggle'));
+   return {bounds,buttons,toggle};
   });
+  const toggle=page.locator('#mapFabToggle');
+  const actions=page.locator('#mapFabActions');
   for(const popup of [false,true]){
    await page.evaluate(open=>document.body.classList.toggle('map-popup-open',open),popup);
-   const {bounds,buttons}=await measureStack();
+   assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+   assert.equal(await actions.getAttribute('aria-hidden'),'true');
+   assert.equal(await actions.evaluate(el=>el.inert),true);
+   const collapsed=await measureStack();
+   await toggle.click();
+   assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+   assert.equal(await actions.getAttribute('aria-hidden'),'false');
+   assert.equal(await actions.evaluate(el=>el.inert),false);
+   await page.waitForFunction(()=>getComputedStyle(document.getElementById('mapFabActions')).transform==='none');
+   const {bounds,buttons,toggle:open}=await measureStack();
    assert.deepEqual(buttons.map(b=>b.id),['fitPill','mePill','mapHistoryFab']);
-   assert.ok(buttons.every(b=>b.icons===1&&b.width>=44&&b.height>=44&&b.top>=bounds.top-1&&b.bottom<=bounds.bottom+1&&b.left>=bounds.left-1&&b.right<=bounds.right+1),JSON.stringify({width,height,mode,popup,bounds,buttons}));
-   assert.ok(buttons[0].bottom<buttons[1].top&&buttons[1].bottom<buttons[2].top);
-   assert.ok(buttons.every(b=>Math.abs(b.right-buttons[2].right)<1.5));
-   if(popup&&width<=720)assert.ok(buttons.every(b=>Math.abs(b.width-44)<1.5));
+   assert.ok(buttons.every(b=>b.icons===1&&b.width>=44&&b.height>=40&&b.top>=bounds.top-1&&b.bottom<=bounds.bottom+1&&b.left>=bounds.left-1&&b.right<=bounds.right+1),JSON.stringify({width,height,mode,popup,bounds,buttons}));
+   assert.ok(buttons[0].bottom<buttons[1].top&&buttons[1].bottom<buttons[2].top&&buttons[2].bottom<open.top);
+   assert.ok(buttons.every(b=>Math.abs(b.right-open.right)<1.5));
+   assert.ok(Math.abs(open.bottom-collapsed.toggle.bottom)<1&&Math.abs(open.right-collapsed.toggle.right)<1&&Math.abs(open.width-44)<1.5);
+   await page.waitForFunction(()=>getComputedStyle(document.querySelector('#mapFabToggle svg')).transform==='matrix(-1, 0, 0, -1, 0, 0)');
+   await toggle.click();
+   assert.equal(await toggle.getAttribute('aria-expanded'),'false');
+   await page.waitForFunction(()=>getComputedStyle(document.getElementById('mapFabActions')).visibility==='hidden');
   }
   await page.evaluate(()=>document.body.classList.remove('map-popup-open'));
  }
  }
  await page.setViewportSize({width:390,height:844});
  await page.evaluate(()=>{setTestMap(true);document.getElementById('testPopup').style.display='none';});
- for(const id of ['fitPill','mePill','mapHistoryFab'])await page.locator('#'+id).click();
+ for(const id of ['fitPill','mePill','mapHistoryFab']){
+  await page.locator('#mapFabToggle').click();
+  await page.locator('#'+id).click();
+  assert.equal(await page.locator('#mapFabToggle').getAttribute('aria-expanded'),'false');
+ }
+ await page.locator('#mapFabToggle').click();
+ await page.keyboard.press('Escape');
+ assert.equal(await page.locator('#mapFabToggle').getAttribute('aria-expanded'),'false');
+ await page.locator('#mapFabToggle').click();
+ await page.locator('#map').click({position:{x:10,y:10}});
+ assert.equal(await page.locator('#mapFabToggle').getAttribute('aria-expanded'),'false');
+ await page.locator('#mapFabToggle').click();
+ await page.evaluate(()=>setTestMap(false));
+ await page.waitForFunction(()=>document.getElementById('mapFabToggle').getAttribute('aria-expanded')==='false');
+ await page.evaluate(()=>setTestMap(true));
  assert.deepEqual(await page.evaluate(()=>fabCalls),{fit:1,me:1,history:1});
  if(process.env.CVS_MAP_SCREENSHOT){
   await page.evaluate(()=>document.getElementById('testPopup').style.display='block');
   await page.screenshot({path:process.env.CVS_MAP_SCREENSHOT});
+  await page.locator('#mapFabToggle').click();
+  await page.waitForFunction(()=>getComputedStyle(document.getElementById('mapFabActions')).transform==='none');
+  await page.screenshot({path:process.env.CVS_MAP_SCREENSHOT.replace('.png','-expanded.png')});
+  await page.locator('#mapFabToggle').click();
  }
 
+ const branchFrame=page.frames().find(frame=>frame.url().includes('Tools/Report.html'));
+ for(const mode of ['light','dark']){
+  await page.evaluate(mode=>CVSAppearance.setMode(mode),mode);
+  await branchFrame.waitForFunction(mode=>document.documentElement.dataset.cvsTheme===mode,mode);
+  for(const width of [320,360,390,430,720]){
+   await page.locator('#reportTest').evaluate((el,w)=>el.style.width=w+'px',width);
+   const m=await branchFrame.evaluate(()=>{
+    const rect=id=>{const r=document.getElementById(id).getBoundingClientRect();return {top:r.top,left:r.left,right:r.right,height:r.height,bottom:r.bottom};};
+    return {account:rect('account'),code:rect('branchCode'),name:rect('branchName'),date:rect('reportDate'),area:rect('locationArea'),overflow:document.documentElement.scrollWidth>innerWidth,group:document.getElementById('customerGroup').textContent};
+   });
+   assert.ok(Math.abs(m.account.top-m.code.top)<1&&m.account.right<m.code.left,JSON.stringify({mode,width,m}));
+   assert.ok(m.name.top>=m.account.bottom&&Math.abs(m.name.left-m.account.left)<1&&Math.abs(m.name.right-m.code.right)<1,JSON.stringify(m));
+   assert.ok(Math.abs(m.date.top-m.area.top)<1&&m.date.right<m.area.left,JSON.stringify(m));
+   assert.ok([m.account,m.code,m.name,m.date,m.area].every(r=>r.height>=40&&r.left>=0&&r.right<=width));
+   assert.equal(m.overflow,false,JSON.stringify({width,m}));
+  }
+ }
  await page.setViewportSize({width:390,height:844});
  await page.evaluate(()=>setTestMap(false));
  if(process.env.CVS_THEME_SCREENSHOT)await page.screenshot({path:process.env.CVS_THEME_SCREENSHOT});
@@ -142,5 +194,5 @@ try{
  await page.waitForFunction(()=>document.documentElement.dataset.cvsTheme==='dark');
  assert.equal(await page.evaluate(()=>localStorage.getItem('PT_CVS_APPEARANCE_V1')),'system');
  assert.deepEqual(errors,[]);
- console.log('CVS appearance browser regression PASS: theme persistence, iframe sync, report emoji, dynamic icons/stats, FAB order/theme/clicks, 6 viewport sizes in light and dark');
+ console.log('CVS appearance browser regression PASS: theme persistence, iframe sync, report emoji, dynamic icons/stats, expand/collapse FAB, original action callbacks, compact branch fields, 6 viewport sizes in light and dark');
 }finally{await browser.close();server.close();}

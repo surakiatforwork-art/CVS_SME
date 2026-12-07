@@ -122,7 +122,36 @@
   for(const el of select('select.skuFlag option[value="skip"]'))if(el.textContent!=='❌')el.textContent='❌';
   for(const el of select('#defaultFlag option[value="skip"]'))if(el.textContent!=='×')el.textContent='×';
  }
+ function initMapFab(){
+  const toggle=document.getElementById('mapFabToggle');
+  const actions=document.getElementById('mapFabActions');
+  if(!toggle||!actions)return;
+  const stack=toggle.closest('.map-fab-stack');
+  let expanded=false;
+  function setExpanded(next,restoreFocus=false){
+   expanded=!!next;
+   if(!expanded&&(restoreFocus||actions.contains(document.activeElement)))toggle.focus({preventScroll:true});
+   stack.classList.toggle('is-expanded',expanded);
+   toggle.setAttribute('aria-expanded',String(expanded));
+   toggle.setAttribute('aria-label',expanded?'ย่อเครื่องมือแผนที่':'ขยายเครื่องมือแผนที่');
+   actions.inert=!expanded;
+   actions.setAttribute('aria-hidden',String(!expanded));
+   // Fallback for browsers that do not implement inert.
+   actions.querySelectorAll('button').forEach(b=>{b.tabIndex=expanded?0:-1;});
+  }
+  toggle.addEventListener('click',()=>setExpanded(!expanded));
+  actions.addEventListener('click',e=>{if(e.target.closest('button'))setExpanded(false);},true);
+  document.addEventListener('pointerdown',e=>{if(expanded&&!stack.contains(e.target))setExpanded(false);});
+  document.addEventListener('keydown',e=>{
+   if(expanded&&e.key==='Escape'){e.preventDefault();setExpanded(false,true);}
+  });
+  new MutationObserver(()=>{
+   if(expanded&&!document.body.classList.contains('map-open'))setExpanded(false);
+  }).observe(document.body,{attributes:true,attributeFilter:['class']});
+  setExpanded(false);
+ }
  function init(){
+  initMapFab();
   document.querySelectorAll('[data-cvs-mode]').forEach(b=>{
    if(!b.querySelector('.cvs-icon'))b.prepend(svg(b.dataset.cvsMode==='system'?'system':b.dataset.cvsMode==='light'?'sun':'moon'));
    b.addEventListener('click',()=>setMode(b.dataset.cvsMode));
