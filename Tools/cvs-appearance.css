@@ -573,3 +573,77 @@ button[disabled]{cursor:not-allowed}
 }
 }
 @media print{.cvs-style-settings{display:none!important}}
+
+/* Mockup dashboard: genuine progress rail and vertically stacked counts.
+   Classic keeps its existing three-stat row and exact header dimensions. */
+.cvs-visit-progress{display:none}
+@media screen{
+ :root:is([data-cvs-style="native"],[data-cvs-style="glass"])[data-cvs-view="main"]{
+  --cvs-progress-track:#c2d5cd;
+ }
+ :root:is([data-cvs-style="native"],[data-cvs-style="glass"])[data-cvs-theme="dark"][data-cvs-view="main"]{
+  --cvs-progress-track:#45635b;
+ }
+ [data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] .cvs-brand-mark{display:none}
+ [data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] .statsrow{min-width:0}
+ [data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] #titleStats{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto auto;
+  gap:7px 0;width:100%;padding:0;min-width:0;align-items:stretch;
+ }
+ [data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] #titleStats .cvs-stat{
+  flex-direction:column;align-items:flex-start;justify-content:center;gap:3px;padding:0 10px;
+ }
+ [data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] #titleStats .cvs-stat b{
+  font-size:26px;line-height:1;letter-spacing:-.035em;font-weight:650;
+ }
+ [data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] #titleStats .cvs-stat small{
+  font-size:12px;line-height:1.15;
+ }
+ [data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] .cvs-visit-progress{
+  grid-column:1/-1;display:flex;align-items:center;gap:8px;padding:0 2px;min-width:0;
+ }
+ .cvs-progress-track{height:7px;background:var(--cvs-progress-track);border-radius:99px;flex:1;min-width:0;overflow:hidden}
+ .cvs-progress-fill{height:100%;display:block;background:var(--cvs-accent);border-radius:99px;transition:width .22s ease}
+ .cvs-progress-percent{font-variant-numeric:tabular-nums;font-size:12px;line-height:1;font-weight:650;min-width:34px;text-align:right;color:var(--cvs-text)}
+ [data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] .pickrow .sheetbtn{font-weight:500}
+ [data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] .panel-h{font-size:13px}
+ @media(max-width:720px){
+  [data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] body.map-open header{
+   grid-template-rows:minmax(0,1.15fr) minmax(0,1.45fr) minmax(0,.83fr) minmax(0,.88fr);
+   row-gap:clamp(2px,.45dvh,4px);
+  }
+  [data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] body.map-open #titleStats{
+   grid-template-rows:minmax(0,1fr) auto;gap:3px 0;
+  }
+  [data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] body.map-open #titleStats .cvs-stat{
+   gap:2px;padding:0 8px;
+  }
+  [data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] body.map-open #titleStats .cvs-stat b{
+   font-size:clamp(15px,2.8dvh,24px);
+  }
+  [data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] body.map-open #titleStats .cvs-stat small{
+   font-size:clamp(9px,1.35dvh,12px);
+  }
+  body.map-open .cvs-progress-track{height:5px}
+  body.map-open .cvs-progress-percent{font-size:10px;min-width:29px}
+ }
+ @media(max-width:360px){
+  [data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] body.map-open header{
+   grid-template-rows:minmax(0,1.4fr) minmax(0,1.35fr) minmax(0,.8fr) minmax(0,.85fr);
+  }
+ }
+ @media(prefers-reduced-motion:reduce){.cvs-progress-fill{transition:none}}
+}
+
+@media screen{
+ /* Make the map canvas continuous, as in the approved mockup. */
+ [data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] #mapFabToggle{
+  width:44px;min-width:44px;padding:0;aspect-ratio:1;
+ }
+ [data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] body #mapFabToggle .map-fab-label{display:none}
+ @media(max-width:720px){
+  [data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] body.map-open main{
+   width:100%;max-width:none;padding:0;
+  }
+ }
+}

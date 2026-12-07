@@ -33,7 +33,7 @@ ${section("  $('gpsPill').onclick = requestGPS;","  $('gpsPill').onclick = reque
   $('mapHistoryFab').addEventListener('click', openReportHistory);
   $('mePill').onclick = recenterToMe;
   $('fitPill').onclick = function(){ fitFrameNow(true); };
-window.setTestMap=on=>{document.body.classList.toggle('map-open',on);document.getElementById('pageList').classList.toggle('active',!on);document.getElementById('pageMap').classList.toggle('active',on);document.documentElement.style.setProperty('--hdrH',document.querySelector('header').offsetHeight+'px');document.documentElement.style.setProperty('--tabsH',document.querySelector('.bottom-tabs').offsetHeight+'px');document.getElementById('testPopup').style.display=on?'block':'none';};setTestMap(false);
+window.setTestMap=on=>{document.body.classList.toggle('map-open',on);document.getElementById('tabList').classList.toggle('active',!on);document.getElementById('tabMap').classList.toggle('active',on);document.getElementById('pageList').classList.toggle('active',!on);document.getElementById('pageMap').classList.toggle('active',on);document.documentElement.style.setProperty('--hdrH',document.querySelector('header').offsetHeight+'px');document.documentElement.style.setProperty('--tabsH',document.querySelector('.bottom-tabs').offsetHeight+'px');document.getElementById('testPopup').style.display=on?'block':'none';};setTestMap(false);
 </script></body></html>`;
 const server=createServer((req,res)=>{
  const path=new URL(req.url,'http://localhost').pathname;
@@ -114,6 +114,40 @@ try{
  assert.equal(await page.locator('#btnRefresh svg').count(),1);
  await page.evaluate(()=>document.getElementById('titleStats').textContent='ทั้งหมด 200 | เหลือ 70 | ไปแล้ว 130');
  await page.waitForFunction(()=>document.querySelector('[data-stat="visited"] b')?.textContent==='130');
+ // Invoke the actual production counter with controlled fixture stores.
+ const counterSource=section('  function routeSummaryPlaces_(){','  var map = null;').replace(/  var map = null;$/, '');
+ await page.evaluate(source=>{
+  const render=new Function('PLACES','META','$',source+';return renderTopStats;');
+  const stores=[{route:'A',visited:true},{route:'A',visited:false},{route:'B',visited:true}];
+  const filter=document.getElementById('routeFilter');
+  filter.add(new Option('A','A'));filter.add(new Option('B','B'));
+  filter.value='A';
+  const run=render(stores,{total:3,visited:2,remaining:1},id=>document.getElementById(id));
+  run();
+  window.testRouteProgress=()=>{filter.value='';run();};
+ },counterSource);
+ await page.waitForFunction(()=>document.querySelector('.cvs-progress-percent')?.textContent==='50%');
+ await page.evaluate(()=>window.testRouteProgress());
+ await page.waitForFunction(()=>document.querySelector('.cvs-progress-percent')?.textContent==='67%');
+ await page.evaluate(()=>document.getElementById('titleStats').textContent='ทั้งหมด 200 | เหลือ 70 | ไปแล้ว 130');
+ await page.waitForFunction(()=>document.querySelector('.cvs-progress-percent')?.textContent==='65%');
+ const progress=page.locator('.cvs-visit-progress');
+ const track=progress.locator('[role="progressbar"]');
+ assert.equal(await track.getAttribute('aria-valuenow'),'65');
+ assert.equal(await progress.locator('.cvs-progress-percent').textContent(),'65%');
+ if(targetStyle==='classic')assert.equal(await progress.isVisible(),false);
+ else assert.equal(await progress.isVisible(),true);
+ for(const [total,visited,remaining,expected] of [[196,124,72,'63'],[10,0,10,'0'],[10,10,0,'100'],[0,0,0,'0']]){
+  await page.evaluate(([t,v,r])=>document.getElementById('titleStats').textContent='ทั้งหมด '+t+' | เหลือ '+r+' | ไปแล้ว '+v,[total,visited,remaining]);
+  await page.waitForFunction(expected=>document.querySelector('.cvs-progress-track')?.getAttribute('aria-valuenow')===expected,expected);
+  assert.equal(await progress.locator('.cvs-progress-percent').textContent(),expected+'%');
+ }
+ await page.evaluate(()=>document.getElementById('titleStats').textContent='ทั้งหมด — | เหลือ — | ไปแล้ว —');
+ await page.waitForFunction(()=>document.querySelector('.cvs-progress-percent')?.textContent==='—');
+ assert.equal(await track.getAttribute('aria-valuenow'),null);
+ await page.evaluate(()=>document.getElementById('titleStats').textContent='ทั้งหมด 196 | เหลือ 72 | ไปแล้ว 124');
+ await page.waitForFunction(()=>document.querySelector('.cvs-progress-percent')?.textContent==='63%');
+
  for(const mode of ['light','dark']){
  await page.evaluate(mode=>CVSAppearance.setMode(mode),mode);
  for(const [width,height] of [[320,568],[320,640],[360,800],[375,667],[390,844],[412,915],[430,932],[720,960],[1280,800]]){
@@ -144,6 +178,16 @@ try{
   assert.ok(Math.abs(m.gap-m.pad)<2,JSON.stringify(m));
   assert.equal(m.overflow,false,JSON.stringify(m));
   assert.ok(m.popup<=210.5,JSON.stringify(m));
+  if(targetStyle!=='classic'){
+   const layout=await page.evaluate(()=>{
+    const r=s=>document.querySelector(s).getBoundingClientRect();
+    return {stats:r('.statsrow').toJSON(),bar:r('.cvs-visit-progress').toJSON(),track:r('.cvs-progress-track').toJSON(),fill:r('.cvs-progress-fill').toJSON(),number:r('[data-stat="visited"] b').toJSON(),label:r('[data-stat="visited"] small').toJSON(),filter:r('.pickrow').toJSON()};
+   });
+   assert.ok(layout.number.top>=layout.label.bottom-1 && layout.bar.top>=layout.number.bottom-1 && layout.bar.bottom<=layout.filter.top+1 && layout.track.width>100,JSON.stringify({width,height,mode,layout}));
+   assert.ok(Math.abs(layout.fill.width/layout.track.width-124/196)<.025,JSON.stringify(layout));
+   if(width<=720)assert.ok(await page.locator('#map').evaluate(e=>Math.abs(e.getBoundingClientRect().width-innerWidth)<1));
+  }
+
   assert.equal(await page.locator('.map-h #fitPill,.map-h #mePill').count(),0);
   assert.equal(await page.locator('.map-h #gpsPill').count(),0);
   assert.equal(await page.locator('#mapFabActions #gpsPill').count(),1);
@@ -162,6 +206,7 @@ try{
    assert.equal(await actions.getAttribute('aria-hidden'),'true');
    assert.equal(await actions.evaluate(el=>el.inert),true);
    const collapsed=await measureStack();
+   if(targetStyle!=='classic')assert.ok(Math.abs(collapsed.toggle.width-44)<1.5);
    await toggle.click();
    assert.equal(await toggle.getAttribute('aria-expanded'),'true');
    assert.equal(await actions.getAttribute('aria-hidden'),'false');
@@ -278,5 +323,5 @@ try{
  await page.evaluate(()=>CVSAppearance.setStyle('classic'));
  await page.reload();assert.equal(await page.locator('html').getAttribute('data-cvs-style'),'classic');
  assert.deepEqual(errors,[]);
- console.log('CVS appearance browser regression PASS ('+targetStyle+'): style switching and rollback, theme persistence, iframe sync, report emoji, dynamic icons/stats, expand/collapse FAB, original action callbacks, compact branch fields, 9 viewport sizes in light and dark, full refresh status, four persistent FAB actions');
+ console.log('CVS appearance browser regression PASS ('+targetStyle+'): route progress rail, actual counter updates, style switching and rollback, theme persistence, iframe sync, report emoji, dynamic icons/stats, expand/collapse FAB, original action callbacks, compact branch fields, 9 viewport sizes in light and dark, full refresh status, four persistent FAB actions');
 }finally{await browser.close();server.close();}

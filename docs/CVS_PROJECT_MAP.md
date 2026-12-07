@@ -157,3 +157,8 @@ flowchart TD
 - Native uses neutral surfaces, flat statistic rows and a standard bottom navigation; Glass adds selective translucent controls and an opaque fallback, not map-wide blur. Classic retains the prior UI plus the style chooser. All new styling is screen-only, retaining the preexisting print CSS.
 - Source rollback checkpoint tag ui-before-native-20261207: f66e0cf (PHANToM), acdb741 (SME). To roll back code after deployment, revert the redesign commit rather than resetting shared branch history.
 - CVS_TEST_STYLE=native|glass|classic runs appearance-browser.mjs with the relevant style, both themes, nine viewport sizes, original FAB/GPS handlers, status labels, report iframe style sync, unsaved field preservation and reload persistence.
+
+### Mockup fidelity: real visit progress and map canvas
+- Native/Glass header now stacks count labels and values above a horizontal visited/total progress rail and percent. renderStats derives it from the same route-scoped renderTopStats output, shows unknown until counts arrive, and handles 0/100% safely. Classic hides the rail and retains the old layout.
+- Mobile map header stays at 25% viewport height. Native/Glass map canvas fills the available width/height; the chevron speed dial is a circular 44px button in both states. Four actions retain their labels, handlers, and expanded behavior.
+- Appearance fixture tests actual renderTopStats route changes, loading/empty/complete progress, rail dimensions and count alignment, map canvas bounds, all existing responsive and rollback checks.

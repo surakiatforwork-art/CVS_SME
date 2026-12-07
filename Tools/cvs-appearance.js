@@ -123,7 +123,27 @@
    const label=document.createElement('small');label.textContent=match?match[1]:s;
    const value=document.createElement('b');value.textContent=match?match[2]:'—';item.append(label,value);return item;
   });
-  el.replaceChildren(entries[0],entries[2],entries[1]);
+  // Display the existing route-scoped totals, not a second visit calculation.
+  const counts=entries.map(e=>e.querySelector('b').textContent);
+  const valid=counts.every(v=>/^\d+$/.test(v));
+  const total=valid?Number(counts[0]):0;
+  const visited=valid?Number(counts[2]):0;
+  const percent=total>0?Math.max(0,Math.min(100,visited/total*100)):0;
+  const progress=document.createElement('span');progress.className='cvs-visit-progress';
+  const track=document.createElement('span');track.className='cvs-progress-track';
+  track.setAttribute('role','progressbar');
+  track.setAttribute('aria-label','ความคืบหน้าการเข้าร้าน');
+  track.setAttribute('aria-valuemin','0');track.setAttribute('aria-valuemax','100');
+  if(valid){
+   track.setAttribute('aria-valuenow',String(Math.round(percent)));
+   track.setAttribute('aria-valuetext',counts[2]+' / '+counts[0]+' ร้าน');
+  }else track.setAttribute('aria-valuetext','ยังไม่มีข้อมูล');
+  const fill=document.createElement('span');fill.className='cvs-progress-fill';
+  fill.style.width=percent+'%';track.append(fill);
+  const caption=document.createElement('span');caption.className='cvs-progress-percent';
+  caption.textContent=valid?Math.round(percent)+'%':'—';
+  progress.append(track,caption);
+  el.replaceChildren(entries[0],entries[2],entries[1],progress);
  }
  function render(scope){
   if(!scope||scope.nodeType!==1)return;
