@@ -185,6 +185,22 @@ try{
   return {ignored,noLeak,oldErrorIgnored,hiddenSnap,active:fixtureGps.watches.size};
  });
  assert.deepEqual(gps,{ignored:true,noLeak:true,oldErrorIgnored:true,hiddenSnap:true,active:0});
+ // Exercise the actual FAB bindings with the real GPS mode and local setting code.
+ await page.evaluate(()=>setPage('map'));
+ const holdFab=async id=>{
+  const r=await page.locator('#'+id).boundingBox();
+  const point={x:r.x+r.width/2,y:r.y+r.height/2};
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
+  await delay(570);
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+ };
+ await holdFab('mePill');
+ assert.equal(await page.evaluate(()=>SETTINGS.gpsMode==='realtime'&&loadSettings_().gpsMode==='realtime'&&fixtureGps.watches.size===1&&$('mePill').classList.contains('is-tracking')),true);
+ const activeWatch=await page.evaluate(()=>gpsWatchId);
+ await holdFab('fitPill');
+ assert.equal(await page.evaluate(id=>SETTINGS.gpsMode==='normal'&&loadSettings_().gpsMode==='normal'&&fixtureGps.watches.size===0&&fixtureGps.clears.includes(id)&&!$('mePill').classList.contains('is-tracking'),activeWatch),true);
+ console.log('Actual touch-hold GPS shortcuts PASS: persisted setting, real watch lifecycle, status color');
+
  // Close/reopen while actual iframe document is still loading: only current report receives prefill.
  let releaseReport;reportHold=new Promise(r=>releaseReport=r);
  await page.evaluate(()=>openReport(PLACES[0]));

@@ -20,19 +20,19 @@ document.getElementById('projTitle').textContent='CVS PHANToM';
 document.getElementById('sheetLabel').textContent='CVSE 20';
 document.getElementById('titleStats').textContent='ทั้งหมด 196 | เหลือ 72 | ไปแล้ว 124';
 document.getElementById('list').innerHTML='<div class="item" data-id="1"><div class="name">[1234] 7-ELEVEN สาขาทดสอบ</div><div class="sub">🗓️ ไปล่าสุด: 2026-12-01</div><div class="actions"><button class="a-btn a-nav">นำทาง</button><button class="a-btn a-report">Report</button><button class="a-btn a-done">เข้าแล้ว</button></div></div>';
-window.fabCalls={fit:0,me:0,gps:0,history:0};
+window.fabCalls={fit:0,me:0,gps:0,history:0,start:0,stop:0};
 var $=id=>document.getElementById(id);
+var currentLatLng={lat:13.7,lng:100.5};
 function fitFrameNow(force){if(force)fabCalls.fit++;}
 function recenterToMe(){fabCalls.me++;}
 function openReportHistory(){fabCalls.history++;}
-var SETTINGS={gpsMode:'realtime'};
-function startRealtimeGPS_(){fabCalls.gps++;document.getElementById("gpsFabStatus").textContent="GPS: ติดตามอยู่";}
-function requestGPSOnce_(){fabCalls.gps++;document.getElementById("gpsFabStatus").textContent="GPS: พร้อม";}
-${section('  function requestGPS(){','  }')}
-${section("  $('gpsPill').onclick = requestGPS;","  $('gpsPill').onclick = requestGPS;")}
-  $('mapHistoryFab').addEventListener('click', openReportHistory);
-  $('mePill').onclick = recenterToMe;
-  $('fitPill').onclick = function(){ fitFrameNow(true); };
+var SETTINGS={gpsMode:'normal',saveAndVisit:true};
+function saveSettings_(next){SETTINGS=next;}
+function showToast(){}
+function requestGPS(){fabCalls.gps++;}
+function applyGpsMode_(){var on=SETTINGS.gpsMode==='realtime';fabCalls[on?'start':'stop']++;$('mePill').classList.toggle('is-tracking',on);}
+${section('  function setMapFabGpsMode_(', "  bindMapFabHold_($('fitPill'),function(){fitFrameNow(true);},function(){setMapFabGpsMode_(false);});")}
+$('mapHistoryFab').addEventListener('click',openReportHistory);
 window.setTestMap=on=>{document.body.classList.toggle('map-open',on);document.getElementById('tabList').classList.toggle('active',!on);document.getElementById('tabMap').classList.toggle('active',on);document.getElementById('pageList').classList.toggle('active',!on);document.getElementById('pageMap').classList.toggle('active',on);document.documentElement.style.setProperty('--hdrH',document.querySelector('header').offsetHeight+'px');document.documentElement.style.setProperty('--tabsH',document.querySelector('.bottom-tabs').offsetHeight+'px');document.getElementById('testPopup').style.display=on?'block':'none';};setTestMap(false);
 </script></body></html>`;
 const server=createServer((req,res)=>{
@@ -55,14 +55,14 @@ try{
  const theme=()=>page.locator('html').getAttribute('data-cvs-theme');
  const colors=()=>page.evaluate(()=>{
    const style=s=>getComputedStyle(document.querySelector(s));
-   return {header:style('header').backgroundImage,headerColor:style('header').backgroundColor,nav:style('.bottom-tabs').backgroundColor,body:style('body').backgroundColor,card:style('.item').backgroundColor,report:style('.a-report').backgroundColor,active:style('#tabList').backgroundColor,sync:style('#btnSync').backgroundColor,history:style('#mapFabToggle').backgroundColor,secondary:style('#fitPill').backgroundColor};
+   return {header:style('header').backgroundImage,headerColor:style('header').backgroundColor,nav:style('.bottom-tabs').backgroundColor,body:style('body').backgroundColor,card:style('.item').backgroundColor,report:style('.a-report').backgroundColor,active:style('#tabList').backgroundColor,sync:style('#btnSync').backgroundColor,history:style('#mapHistoryFab').backgroundColor,secondary:style('#fitPill').backgroundColor};
  });
  const light=await colors();
- assert.equal(await page.locator('#mapFabToggle').getAttribute('aria-expanded'),'false');
+ assert.equal(await page.locator('#mapFabToggle,#mapFabActions,#gpsPill').count(),0);
  assert.equal(await page.locator('html').getAttribute('data-cvs-style'),targetStyle);
  if(targetStyle==='classic'){
   assert.ok(light.header.includes('rgb(146, 220, 204)'),JSON.stringify(light));
-  assert.equal(light.report,light.sync);assert.equal(light.history,light.sync);assert.equal(light.active,light.sync);
+  assert.equal(light.report,light.sync);assert.equal(light.active,light.sync);
  }else{
   if(targetStyle==='glass'){
    assert.ok(light.header.includes('rgb(220, 236, 230)'),JSON.stringify(light));
@@ -73,7 +73,7 @@ try{
   assert.equal(await page.locator('#btnMenu svg').evaluate(e=>e.getBoundingClientRect().width),23);
  }
  assert.notEqual(light.card,light.body);
- assert.notEqual(light.secondary,light.history);
+ assert.equal(light.secondary,light.history);
  assert.equal(await theme(),'light');
  assert.equal(await page.locator('#btnMenu svg').count(),1);
  assert.equal(await page.locator('.a-nav svg').count(),1);
@@ -86,7 +86,7 @@ try{
  else if(targetStyle==='glass')assert.ok(dark.header.includes('rgb(32, 60, 55)'),JSON.stringify(dark));
  else {assert.equal(dark.headerColor,'rgb(36, 91, 79)');assert.equal(dark.nav,'rgb(36, 63, 56)');assert.notEqual(dark.nav,dark.body);assert.notEqual(dark.active,dark.nav);}
  assert.notEqual(dark.history,light.history);assert.notEqual(dark.secondary,light.secondary);
- if(targetStyle==='classic')assert.equal(dark.report,dark.history);else assert.equal(dark.report,dark.sync);
+ assert.equal(dark.secondary,dark.history);assert.equal(dark.report,dark.sync);
  assert.notEqual(dark.card,dark.body);
  assert.equal(await page.evaluate(()=>localStorage.getItem('PT_CVS_APPEARANCE_V1')),'dark');
  const f=page.frameLocator('#reportTest');
@@ -188,75 +188,47 @@ try{
    if(width<=720)assert.ok(await page.locator('#map').evaluate(e=>Math.abs(e.getBoundingClientRect().width-innerWidth)<1));
   }
 
-  assert.equal(await page.locator('.map-h #fitPill,.map-h #mePill').count(),0);
-  assert.equal(await page.locator('.map-h #gpsPill').count(),0);
-  assert.equal(await page.locator('#mapFabActions #gpsPill').count(),1);
-  const measureStack=()=>page.evaluate(()=>{
-   const rect=e=>{const r=e.getBoundingClientRect();return {top:r.top,bottom:r.bottom,left:r.left,right:r.right,width:r.width,height:r.height};};
-   const bounds=rect(document.getElementById('map'));
-   const buttons=[...document.querySelectorAll('.map-fab-actions button')].map(e=>({...rect(e),id:e.id,icons:e.querySelectorAll('svg').length}));
-   const toggle=rect(document.getElementById('mapFabToggle'));
-   return {bounds,buttons,toggle};
-  });
-  const toggle=page.locator('#mapFabToggle');
-  const actions=page.locator('#mapFabActions');
+  assert.equal(await page.locator('#mapFabToggle,#mapFabActions,#gpsPill').count(),0);
   for(const popup of [false,true]){
    await page.evaluate(open=>document.body.classList.toggle('map-popup-open',open),popup);
-   assert.equal(await toggle.getAttribute('aria-expanded'),'false');
-   assert.equal(await actions.getAttribute('aria-hidden'),'true');
-   assert.equal(await actions.evaluate(el=>el.inert),true);
-   const collapsed=await measureStack();
-   if(targetStyle!=='classic')assert.ok(Math.abs(collapsed.toggle.width-44)<1.5);
-   await toggle.click();
-   assert.equal(await toggle.getAttribute('aria-expanded'),'true');
-   assert.equal(await actions.getAttribute('aria-hidden'),'false');
-   assert.equal(await actions.evaluate(el=>el.inert),false);
-   await page.waitForFunction(()=>getComputedStyle(document.getElementById('mapFabActions')).transform==='none');
-   const {bounds,buttons,toggle:open}=await measureStack();
-   assert.deepEqual(buttons.map(b=>b.id),['fitPill','mePill','gpsPill','mapHistoryFab']);
-   assert.ok(buttons.every(b=>b.icons===1&&b.width>=44&&b.height>=40&&b.top>=bounds.top-1&&b.bottom<=bounds.bottom+1&&b.left>=bounds.left-1&&b.right<=bounds.right+1),JSON.stringify({width,height,mode,popup,bounds,buttons}));
-   assert.ok(buttons[0].bottom<buttons[1].top&&buttons[1].bottom<buttons[2].top&&buttons[2].bottom<buttons[3].top&&buttons[3].bottom<open.top);
-   assert.ok(buttons.every(b=>Math.abs(b.right-open.right)<1.5));
-   assert.ok(Math.abs(open.bottom-collapsed.toggle.bottom)<1&&Math.abs(open.right-collapsed.toggle.right)<1&&Math.abs(open.width-44)<1.5);
-   await page.waitForFunction(()=>getComputedStyle(document.querySelector('#mapFabToggle svg')).transform==='matrix(-1, 0, 0, -1, 0, 0)');
-   await toggle.click();
-   assert.equal(await toggle.getAttribute('aria-expanded'),'false');
-   await page.waitForFunction(()=>getComputedStyle(document.getElementById('mapFabActions')).visibility==='hidden');
+   const measured=await page.evaluate(()=>{
+    const rect=e=>{const r=e.getBoundingClientRect();return {top:r.top,bottom:r.bottom,left:r.left,right:r.right,width:r.width,height:r.height};};
+    return {bounds:rect($('map')),buttons:[...document.querySelectorAll('.map-fab-controls button')].map(e=>({...rect(e),id:e.id,icons:e.querySelectorAll('svg').length,text:e.textContent.trim(),radius:getComputedStyle(e).borderRadius}))};
+   });
+   const {bounds,buttons}=measured,[history,fit,me]=buttons;
+   assert.deepEqual(buttons.map(b=>b.id),['mapHistoryFab','fitPill','mePill']);
+   assert.ok(buttons.every(b=>b.icons===1&&!b.text&&Math.abs(b.width-44)<1&&Math.abs(b.height-44)<1&&b.radius==='50%'&&b.top>=bounds.top&&b.bottom<=bounds.bottom&&b.left>=bounds.left&&b.right<=bounds.right),JSON.stringify({width,height,mode,popup,measured}));
+   assert.ok(Math.abs(history.top-bounds.top-12)<1&&Math.abs(bounds.bottom-me.bottom-24)<1&&Math.abs(me.top-fit.bottom-10)<1&&history.bottom<fit.top);
+   assert.ok(buttons.every(b=>Math.abs(bounds.right-b.right-12)<1));
   }
   await page.evaluate(()=>document.body.classList.remove('map-popup-open'));
  }
  }
  await page.setViewportSize({width:390,height:844});
- await page.evaluate(()=>{setTestMap(true);document.getElementById('testPopup').style.display='none';});
- await page.locator('#mapFabToggle').click();
- for(const id of ['fitPill','mePill','gpsPill','mapHistoryFab']){
-  await page.locator('#'+id).click();
-  assert.equal(await page.locator('#mapFabToggle').getAttribute('aria-expanded'),'true');
+ await page.evaluate(()=>{setTestMap(true);$('testPopup').style.display='none';});
+ for(const id of ['fitPill','mePill','mapHistoryFab'])await page.locator('#'+id).click();
+ assert.deepEqual(await page.evaluate(()=>fabCalls),{fit:1,me:1,gps:0,history:1,start:0,stop:0});
+ async function holdButton(id){
+  const r=await page.locator('#'+id).boundingBox();await page.mouse.move(r.x+r.width/2,r.y+r.height/2);await page.mouse.down();await page.waitForTimeout(570);await page.mouse.up();
  }
- assert.equal(await page.locator('#gpsFabStatus').textContent(),'GPS: ติดตามอยู่');
- assert.equal(await page.locator('#gpsPill svg').count(),1);
- await page.evaluate(()=>SETTINGS.gpsMode='normal');
- await page.locator('#gpsPill').click();
- assert.equal(await page.locator('#gpsFabStatus').textContent(),'GPS: พร้อม');
- assert.equal(await page.locator('#mapFabToggle').getAttribute('aria-expanded'),'true');
- await page.keyboard.press('Escape');
- assert.equal(await page.locator('#mapFabToggle').getAttribute('aria-expanded'),'false');
- await page.locator('#mapFabToggle').click();
- await page.locator('#map').click({position:{x:10,y:10}});
- assert.equal(await page.locator('#mapFabToggle').getAttribute('aria-expanded'),'false');
- await page.locator('#mapFabToggle').click();
- await page.evaluate(()=>setTestMap(false));
- await page.waitForFunction(()=>document.getElementById('mapFabToggle').getAttribute('aria-expanded')==='false');
- await page.evaluate(()=>setTestMap(true));
- assert.deepEqual(await page.evaluate(()=>fabCalls),{fit:1,me:1,gps:2,history:1});
- if(process.env.CVS_MAP_SCREENSHOT){
-  await page.evaluate(()=>document.getElementById('testPopup').style.display='block');
-  await page.screenshot({path:process.env.CVS_MAP_SCREENSHOT});
-  await page.locator('#mapFabToggle').click();
-  await page.waitForFunction(()=>getComputedStyle(document.getElementById('mapFabActions')).transform==='none');
-  await page.screenshot({path:process.env.CVS_MAP_SCREENSHOT.replace('.png','-expanded.png')});
-  await page.locator('#mapFabToggle').click();
- }
+ await holdButton('mePill');
+ assert.equal(await page.evaluate(()=>SETTINGS.gpsMode),'realtime');
+ assert.equal(await page.locator('#mePill').evaluate(e=>e.classList.contains('is-tracking')),true);
+ assert.deepEqual(await page.evaluate(()=>fabCalls),{fit:1,me:1,gps:0,history:1,start:1,stop:0});
+ await holdButton('fitPill');
+ assert.equal(await page.evaluate(()=>SETTINGS.gpsMode),'normal');
+ assert.equal(await page.locator('#mePill').evaluate(e=>e.classList.contains('is-tracking')),false);
+ assert.deepEqual(await page.evaluate(()=>fabCalls),{fit:1,me:1,gps:0,history:1,start:1,stop:1});
+ // Pointer movement cancels both long and short actions.
+ const r=await page.locator('#mePill').boundingBox();await page.mouse.move(r.x+22,r.y+22);await page.mouse.down();await page.mouse.move(r.x-20,r.y+22);await page.waitForTimeout(550);await page.mouse.up();
+ assert.deepEqual(await page.evaluate(()=>fabCalls),{fit:1,me:1,gps:0,history:1,start:1,stop:1});
+ await page.locator('#mePill').focus();await page.keyboard.press('Shift+Enter');
+ await page.locator('#fitPill').focus();await page.keyboard.press('Shift+Enter');
+ assert.deepEqual(await page.evaluate(()=>fabCalls),{fit:1,me:1,gps:0,history:1,start:2,stop:2});
+ await page.evaluate(()=>currentLatLng=null);await page.locator('#mePill').click();
+ assert.equal(await page.evaluate(()=>fabCalls.gps),1);
+ assert.equal(await page.evaluate(()=>SETTINGS.saveAndVisit),true);
+ if(process.env.CVS_MAP_SCREENSHOT)await page.screenshot({path:process.env.CVS_MAP_SCREENSHOT});
 
  const branchFrame=page.frames().find(frame=>frame.url().includes('Tools/Report.html'));
  for(const mode of ['light','dark']){
@@ -323,5 +295,5 @@ try{
  await page.evaluate(()=>CVSAppearance.setStyle('classic'));
  await page.reload();assert.equal(await page.locator('html').getAttribute('data-cvs-style'),'classic');
  assert.deepEqual(errors,[]);
- console.log('CVS appearance browser regression PASS ('+targetStyle+'): route progress rail, actual counter updates, style switching and rollback, theme persistence, iframe sync, report emoji, dynamic icons/stats, expand/collapse FAB, original action callbacks, compact branch fields, 9 viewport sizes in light and dark, full refresh status, four persistent FAB actions');
+ console.log('CVS appearance browser regression PASS ('+targetStyle+'): route progress rail, actual counter updates, style switching and rollback, theme persistence, iframe sync, report emoji, dynamic icons/stats, three round FABs, tap/hold and cancelled gestures, compact branch fields, 9 viewport sizes in light and dark, full refresh status, GPS mode shortcuts');
 }finally{await browser.close();server.close();}

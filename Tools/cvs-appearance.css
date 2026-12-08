@@ -218,17 +218,12 @@ button[disabled]{cursor:not-allowed}
 [data-cvs-view="main"] #repRefresh{color:var(--cvs-accent)}
 [data-cvs-view="main"] .cvs-appearance-card{background:var(--cvs-brand-panel);border-color:var(--cvs-brand-line)}
 [data-cvs-view="main"] .map-h{background:var(--cvs-surface)}
-[data-cvs-view="main"] #gpsPill{background:var(--cvs-brand-panel);color:var(--cvs-accent);border-color:var(--cvs-brand-line)}
-[data-cvs-view="main"] .map-fab{
- position:static;display:inline-flex;align-items:center;justify-content:center;gap:7px;
+[data-cvs-view="main"] .map-fab-controls .map-fab{
  background:var(--cvs-map-fab);color:var(--cvs-accent);border:1px solid var(--cvs-brand-line);
- box-shadow:var(--cvs-map-fab-shadow);border-radius:999px;font-weight:650;
+ box-shadow:var(--cvs-map-fab-shadow);
 }
-[data-cvs-view="main"] .map-fab:hover{box-shadow:var(--cvs-map-fab-shadow)}
-[data-cvs-view="main"] .map-fab .cvs-icon{width:19px;height:19px}
-[data-cvs-view="main"] #mapHistoryFab{
+[data-cvs-view="main"] .map-fab-controls #mePill.is-tracking{
  background:var(--cvs-accent);color:var(--cvs-on-accent);border-color:transparent;
- min-height:48px;padding-inline:16px;
 }
 [data-cvs-view="report"] :is(.card,.previewBox){border-color:var(--cvs-brand-line)}
 [data-cvs-view="report"] :is(.label,.previewTitle,.skuSectionHead strong){color:var(--cvs-accent)}
@@ -239,7 +234,6 @@ button[disabled]{cursor:not-allowed}
 @media(max-width:720px){
  [data-cvs-view="main"] .map-h{padding-block:6px}
  [data-cvs-view="main"] .map-h .pills{width:auto;display:flex;justify-content:flex-end;margin-left:auto}
- [data-cvs-view="main"] #gpsPill{min-height:30px;padding:5px 10px}
 }
 @media print{
  :root,:root[data-cvs-theme="dark"]{
@@ -248,44 +242,6 @@ button[disabled]{cursor:not-allowed}
  }
 }
 
-/* Compact map speed dial. The anchor stays in the same bottom-right position. */
-[data-cvs-view="main"] .map-fab-stack{gap:0}
-[data-cvs-view="main"] .map-fab-actions{
- position:absolute;bottom:calc(100% + 7px);right:0;
- display:flex;flex-direction:column;align-items:flex-end;gap:6px;
- opacity:0;visibility:hidden;pointer-events:none;transform:translateY(9px) scale(.96);
- transform-origin:bottom right;transition:opacity .16s ease,transform .20s ease,visibility .20s;
-}
-[data-cvs-view="main"] .map-fab-stack.is-expanded .map-fab-actions{
- opacity:1;visibility:visible;pointer-events:auto;transform:none;
-}
-[data-cvs-view="main"] .map-fab-actions .map-fab{
- width:fit-content;min-width:0;min-height:40px;height:40px;padding:0 11px;
- font-size:12px;gap:7px;border-radius:999px;
-}
-[data-cvs-view="main"] .map-fab-actions .cvs-icon{width:17px;height:17px}
-[data-cvs-view="main"] .map-fab-actions #mapHistoryFab{
- background:var(--cvs-map-fab);color:var(--cvs-accent);border:1px solid var(--cvs-brand-line);
- min-height:40px;padding:0 11px;
-}
-[data-cvs-view="main"] #mapFabToggle{
- background:var(--cvs-accent);color:var(--cvs-on-accent);border-color:transparent;
- min-width:44px;height:44px;min-height:44px;padding:0 12px;gap:6px;
- font-size:13px;box-shadow:var(--cvs-map-fab-shadow);
-}
-[data-cvs-view="main"] #mapFabToggle .cvs-icon{width:20px;height:20px;transition:transform .20s ease}
-[data-cvs-view="main"] .map-fab-stack.is-expanded #mapFabToggle{width:44px;padding:0}
-[data-cvs-view="main"] .map-fab-stack.is-expanded #mapFabToggle .cvs-icon{transform:rotate(180deg)}
-[data-cvs-view="main"] .map-fab-stack.is-expanded #mapFabToggle .map-fab-label{display:none}
-@media(max-width:720px){
- [data-cvs-view="main"] body.map-popup-open .map-fab-actions .map-fab{width:fit-content;min-width:0;padding:0 11px}
- [data-cvs-view="main"] body.map-popup-open .map-fab-actions .map-fab-label,
- [data-cvs-view="main"] body.map-popup-open #mapFabToggle .map-fab-label{display:inline}
- [data-cvs-view="main"] body.map-popup-open .map-fab-stack.is-expanded #mapFabToggle .map-fab-label{display:none}
-}
-@media(prefers-reduced-motion:reduce){
- [data-cvs-view="main"] .map-fab-actions,[data-cvs-view="main"] #mapFabToggle .cvs-icon{transition:none}
-}
 /* Branch information: preserve native controls, IDs and report values. */
 [data-cvs-view="report"] .branch-info-card{padding:12px}
 [data-cvs-view="report"] .branch-info-heading{font-size:14px;margin-bottom:10px}
@@ -369,19 +325,6 @@ button[disabled]{cursor:not-allowed}
  }
  [data-cvs-view="main"] body.map-open header #btnRefresh,
  [data-cvs-view="main"] body.map-open header #btnSync{min-height:0;height:100%}
-}
-/* GPS retains the original configured request mode, status and click handler. */
-[data-cvs-view="main"] .map-fab-actions #gpsPill{
- background:var(--cvs-map-fab);color:var(--cvs-accent);
- border-color:var(--cvs-brand-line);min-height:44px;height:44px;padding:0 11px;
-}
-[data-cvs-view="main"] .map-gps-copy{display:flex;flex-direction:column;align-items:flex-start;gap:1px;line-height:1.15}
-[data-cvs-view="main"] .map-gps-status{font-size:10px;font-weight:500;color:var(--cvs-muted)}
-@media(max-height:590px){
- [data-cvs-view="main"] .map-fab-actions{gap:4px}
- [data-cvs-view="main"] .map-fab-actions .map-fab,
- [data-cvs-view="main"] .map-fab-actions #mapHistoryFab{height:40px;min-height:40px}
- [data-cvs-view="main"] .map-fab-stack{bottom:22px}
 }
 @media print{
  :root,:root[data-cvs-theme="dark"]{--cvs-header:#fff;--cvs-header-end:#fff;--cvs-header-control:#fff;--cvs-header-edge:#aaa;--cvs-header-ink:#333}
@@ -489,11 +432,6 @@ button[disabled]{cursor:not-allowed}
  outline:0;border-radius:12px;background:var(--cvs-surface);box-shadow:var(--cvs-map-fab-shadow);
 }
 [data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] .cvs-store-popup .leaflet-popup-tip{background:var(--cvs-surface)}
-[data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] .map-fab-actions :is(.map-fab,#mapHistoryFab,#gpsPill){
- color:var(--cvs-text);background:var(--cvs-map-fab);border:1px solid transparent;
-}
-[data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] .map-fab-actions .cvs-icon{color:var(--cvs-accent)}
-[data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] #mapFabToggle{box-shadow:var(--cvs-map-fab-shadow)}
 [data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] :is(.set-card,.cvs-appearance-card){
  background:var(--cvs-surface);border-color:var(--cvs-line);box-shadow:none;
 }
@@ -543,9 +481,9 @@ button[disabled]{cursor:not-allowed}
 :root[data-cvs-style="glass"][data-cvs-view="main"] .tabbtn.active{background:var(--cvs-accent-soft);color:var(--cvs-accent)}
 :root[data-cvs-style="glass"][data-cvs-view="main"] #btnMenu{background:var(--cvs-header-control);border-radius:12px}
 :root[data-cvs-style="glass"][data-cvs-view="main"] header .search{border-radius:999px}
-:root[data-cvs-style="glass"][data-cvs-view="main"] .map-fab-actions :is(.map-fab,#mapHistoryFab,#gpsPill){border-color:var(--cvs-line)}
+:root[data-cvs-style="glass"][data-cvs-view="main"] .map-fab-controls .map-fab:not(.is-tracking){border-color:var(--cvs-line)}
 @supports (backdrop-filter:blur(8px)){
- :root[data-cvs-style="glass"][data-cvs-view="main"] .map-fab-actions :is(.map-fab,#mapHistoryFab,#gpsPill),
+ :root[data-cvs-style="glass"][data-cvs-view="main"] .map-fab-controls .map-fab:not(.is-tracking),
  :root[data-cvs-style="glass"][data-cvs-view="main"] .bottom-tabs{
   background:var(--cvs-glass);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
  }
@@ -565,10 +503,7 @@ button[disabled]{cursor:not-allowed}
 :root[data-cvs-style="glass"][data-cvs-view="main"] .tabbtn.active{
  box-shadow:inset 0 1px 1px #ffffff20;
 }
-:root[data-cvs-style="glass"][data-cvs-view="main"] #mapFabToggle{
- box-shadow:inset 0 1px 1px #ffffff50,var(--cvs-map-fab-shadow);
-}
-:root[data-cvs-style="glass"][data-cvs-view="main"] .map-fab-actions :is(.map-fab,#mapHistoryFab,#gpsPill){
+:root[data-cvs-style="glass"][data-cvs-view="main"] .map-fab-controls .map-fab:not(.is-tracking){
  box-shadow:inset 0 1px 1px #ffffff18,var(--cvs-map-fab-shadow);
 }
 }
@@ -637,10 +572,6 @@ button[disabled]{cursor:not-allowed}
 
 @media screen{
  /* Make the map canvas continuous, as in the approved mockup. */
- [data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] #mapFabToggle{
-  width:44px;min-width:44px;padding:0;aspect-ratio:1;
- }
- [data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] body #mapFabToggle .map-fab-label{display:none}
  @media(max-width:720px){
   [data-cvs-style]:not([data-cvs-style="classic"])[data-cvs-view="main"] body.map-open main{
    width:100%;max-width:none;padding:0;
