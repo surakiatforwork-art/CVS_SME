@@ -1018,6 +1018,8 @@
     #repRefresh:disabled{opacity:.5;cursor:wait}
     #repOverlay[aria-busy="false"] .rep-frame-loader .spinner{display:none}
     #repRefresh svg{width:20px;height:20px}
+    #historyOverlay #historyClose{width:40px;height:40px;min-height:40px;flex:none;padding:0;display:grid;place-items:center}
+    #historyClose svg{width:22px;height:22px}
     #repRefresh + #repClose{margin-left:0;flex:none}
     .rep-frame-stage{position:relative;flex:1;min-height:0;background:#fff}
     .rep-frame-loader{position:absolute;inset:0;z-index:3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:linear-gradient(135deg,#f7fffd,#edf9f6);color:#386a63;font-weight:1000;transition:opacity .2s ease,visibility .2s ease}
@@ -1707,9 +1709,8 @@
 <div id="historyOverlay" class="rep-overlay" aria-hidden="true">
   <div class="rep-modal is-loading" role="dialog" aria-modal="true" aria-label="ประวัติ Report">
     <div class="rep-bar">
-      <div class="rep-title">🧾 ประวัติ Report</div>
-      <div class="rep-sub">คัดลอก ลบ และเลือกรายการได้จากหน้าต่างนี้</div>
-      <button id="historyClose" class="rep-close" type="button">ปิด</button>
+      <div class="rep-title">ประวัติ Report</div>
+      <button id="historyClose" class="rep-close" type="button" aria-label="ปิดประวัติ" title="ปิดประวัติ"><svg class="cvs-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
     </div>
     <div class="rep-frame-stage"><div class="rep-frame-loader"><div class="spinner"></div><span>กำลังอัปเดตประวัติ…</span></div><iframe id="historyFrame" title="Report History" src=""></iframe></div>
   </div>
@@ -3998,6 +3999,7 @@
   }
 
   function closeReportHistory(){
+    $('historyFrame').onload = null;
     $('historyOverlay').classList.remove('show');
     $('historyOverlay').setAttribute('aria-hidden', 'true');
     document.body.classList.remove('rep-open');

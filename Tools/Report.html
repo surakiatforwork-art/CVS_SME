@@ -688,6 +688,7 @@
     .modalFoot{ padding:12px; display:grid; gap:10px; border-top:1px solid var(--line); }
   </style>
   <link rel="stylesheet" href="cvs-appearance.css">
+  <link rel="stylesheet" href="history-ux.css">
 </head>
 
 <body>
@@ -827,7 +828,28 @@
         </div>
       </div>
 
+      <div class="history-head" id="historyCompactHead" hidden>
+        <div class="history-segments" role="group" aria-label="ช่วงประวัติ">
+          <button type="button" id="historyToday" aria-pressed="true">วันนี้</button>
+          <button type="button" id="historyAll" aria-pressed="false">ทั้งหมด</button>
+        </div>
+        <label class="history-search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>
+          <input id="historySearch" type="search" autocomplete="off" placeholder="ค้นหารหัสสาขา / ชื่อร้าน" aria-label="ค้นหาประวัติจาก Account รหัสสาขา หรือชื่อร้าน">
+        </label>
+        <div class="history-countline">
+          <span id="historyVisibleCount"></span>
+          <button type="button" id="historySelectVisible">เลือกทั้งหมด</button>
+        </div>
+      </div>
       <div class="histList" id="histList"></div>
+      <div class="history-footer" id="historyCompactFooter" hidden>
+        <div class="history-selected" aria-live="polite"><strong id="historySelectedCount">เลือก 0 รายการ</strong><span id="historySelectionHint"></span></div>
+        <div class="history-bottom-actions">
+          <button type="button" id="historyCompactSummary" class="history-primary">สรุปยอด (0)</button>
+          <button type="button" id="historyCompactDelete" class="history-delete" aria-label="ลบรายการที่เลือก" title="ลบรายการที่เลือก"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></svg></button>
+        </div>
+      </div>
       <div class="mini">ค่าเริ่มต้นจะแสดงเฉพาะรายการที่ COPY วันนี้ • กด “ดูทั้งหมด” เพื่อเปิดประวัติเก่า • สรุปยอดจะเรียง “เก่าก่อน → ใหม่สุด”</div>
     </div>
 
@@ -845,6 +867,23 @@
     </div>
   </div>
 
+  <dialog id="historyActionSheet" class="history-sheet" aria-labelledby="historySheetTitle">
+    <div class="history-sheet-handle" aria-hidden="true"></div>
+    <div class="history-sheet-heading"><div><strong id="historySheetTitle"></strong><div id="historySheetSub"></div></div>
+      <button type="button" id="historySheetClose" class="history-sheet-icon" aria-label="ปิดเมนู"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div id="historySheetMessage" class="history-sheet-message" role="alert" hidden></div>
+    <div id="historySheetActions">
+      <button type="button" data-history-action="line"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/></svg> COPY ไป LINE</button>
+      <button type="button" data-history-action="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/></svg> คัดลอกข้อความอย่างเดียว</button>
+      <button type="button" data-history-action="preview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM8 12h8m-8 4h8"/></svg> ดูข้อความ Report</button>
+      <button type="button" data-history-action="delete" class="history-danger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15"/></svg> ลบรายการนี้</button>
+    </div>
+    <div id="historySheetPreview" hidden>
+      <pre id="historyPreviewText"></pre>
+      <div class="history-preview-actions"><button type="button" id="historyPreviewBack">ย้อนกลับ</button><button type="button" data-history-action="copy" class="history-primary">คัดลอกข้อความ</button></div>
+    </div>
+  </dialog>
   <div class="toast" id="toast"></div>
 
   <div class="modalBack" id="modalBack" aria-hidden="true">
@@ -1258,6 +1297,14 @@
   let deletedHistoryIds = new Set();
   let selectedIds = new Set();
   let showAllHistory = false;
+  let selectionOwner = "today";
+  let selectionDay = "";
+  let historySearch = "";
+  let historyRenderedDay = "";
+  let historyRowChecks = new Map();
+  let historySheetId = null;
+  let historySheetTrigger = null;
+  let historyCopyBusy = false;
   let modalOnYes = null;
   let embedPrefillContext = { placeId: "", reportToken: "", sheetName: "" };
   let globalSkuFlags = {};
@@ -1564,9 +1611,41 @@
     return showAllHistory ? history.slice() : history.filter(isEntryCopiedToday);
   }
 
+  function historyTab_(){ return showAllHistory ? "all" : "today"; }
+
+  function activeHistorySelection_(){
+    return selectionOwner === historyTab_() && (selectionOwner === "all" || selectionDay === todayISO())
+      ? history.filter(item => selectedIds.has(item.id) && (showAllHistory || isEntryCopiedToday(item)))
+      : [];
+  }
+
+  function claimHistorySelection_(){
+    if (pruneSelectedIds()) saveUIState();
+    const next = historyTab_();
+    if (selectionOwner !== next){
+      const had = selectedIds.size > 0;
+      selectedIds.clear();
+      selectionOwner = next;
+      selectionDay = todayISO();
+      if (had) showToast("ยกเลิกการเลือกในแท็บก่อนหน้าแล้ว");
+    }
+  }
+
+  function historySearchItems_(){
+    const list = getVisibleHistoryItems();
+    const query = normalizedStorePart(historySearch);
+    return !HISTORY_MODE || !query ? list : list.filter(item =>
+      query.split(" ").every(word => normalizedStorePart([item.account,item.branchCode,item.branchName].join(" ")).includes(word)));
+  }
+
   function pruneSelectedIds(){
-    const valid = new Set(history.map((item) => item.id));
+    const valid = new Set(history.filter(item => selectionOwner === "all" || isEntryCopiedToday(item)).map((item) => item.id));
     let changed = false;
+    if(selectionOwner === "today" && selectionDay !== todayISO()){
+      changed = selectedIds.size > 0 || selectionDay !== todayISO();
+      selectedIds.clear();
+      selectionDay = todayISO();
+    }
 
     for (const id of Array.from(selectedIds)){
       if (valid.has(id)) continue;
@@ -2562,14 +2641,19 @@
   }
 
   function loadUIState(){
-    const ui = loadJSON(STORE_UI, {});
+    const ui = loadJSON(STORE_UI, {}) || {};
     showAllHistory = !!ui.showAllHistory;
-    selectedIds = new Set(Array.isArray(ui.selectedIds) ? ui.selectedIds : []);
+    // Old versions had no owner. Keep only IDs valid in their last displayed scope.
+    selectionOwner = ui.selectionOwner === "today" || ui.selectionOwner === "all" ? ui.selectionOwner : historyTab_();
+    selectionDay = typeof ui.selectionDay === "string" ? ui.selectionDay : todayISO();
+    selectedIds = new Set(Array.isArray(ui.selectedIds) ? ui.selectedIds.map(String) : []);
   }
 
   function saveUIState(){
     saveJSON(STORE_UI, {
       showAllHistory,
+      selectionOwner,
+      selectionDay,
       selectedIds: Array.from(selectedIds)
     });
   }
@@ -2637,13 +2721,16 @@
 
   function renderHistory(){
     if (EMBED) return;
+    if (pruneSelectedIds()) saveUIState();
+    if (HISTORY_MODE){ renderCompactHistory_(); return; }
 
     const total = history.length;
     const todayCount = history.filter(isEntryCopiedToday).length;
     const list = getVisibleHistoryItems();
     const visibleIds = list.map((item) => item.id);
-    const visibleSelectedCount = visibleIds.filter((id) => selectedIds.has(id)).length;
-    const selectedCount = Array.from(selectedIds).filter((id) => history.some((item) => item.id === id)).length;
+    const active = new Set(activeHistorySelection_().map(item => item.id));
+    const visibleSelectedCount = visibleIds.filter(id => active.has(id)).length;
+    const selectedCount = active.size;
 
     histCount.textContent = showAllHistory
       ? `ทั้งหมด ${total} รายการ`
@@ -2683,8 +2770,9 @@
       const cb = document.createElement("input");
       cb.type = "checkbox";
       cb.className = "check";
-      cb.checked = selectedIds.has(item.id);
+      cb.checked = active.has(item.id);
       cb.addEventListener("change", () => {
+        claimHistorySelection_();
         if (cb.checked) selectedIds.add(item.id);
         else selectedIds.delete(item.id);
         saveUIState();
@@ -2751,6 +2839,237 @@
       wrap.appendChild(row);
       histList.appendChild(wrap);
     }
+  }
+
+  function historyDateLabel_(timestamp){
+    return new Date(timestamp).toLocaleDateString("th-TH",{day:"numeric",month:"long",year:"numeric"});
+  }
+
+  function updateCompactSelection_(){
+    const active = new Set(activeHistorySelection_().map(item => item.id));
+    let shown = 0;
+    for(const [id,cb] of historyRowChecks){
+      cb.checked = active.has(id);
+      if(cb.checked) shown++;
+      cb.closest(".histItem").classList.toggle("is-selected",cb.checked);
+    }
+    $("historySelectedCount").textContent = "เลือก " + active.size + " รายการ";
+    $("historySelectionHint").textContent = active.size > shown
+      ? "รวม " + (active.size-shown) + " รายการนอกผลค้นหา"
+      : (showAllHistory ? "แท็บทั้งหมด" : "แท็บวันนี้");
+    const select = $("historySelectVisible");
+    select.textContent = historyRowChecks.size > 0 && shown === historyRowChecks.size ? "ยกเลิกทั้งหมด" : "เลือกทั้งหมด";
+    select.disabled = historyRowChecks.size === 0;
+    $("historyCompactSummary").textContent = "สรุปยอด (" + active.size + ")";
+    $("historyCompactSummary").disabled = active.size === 0;
+    $("historyCompactDelete").disabled = active.size === 0;
+  }
+
+  function renderCompactHistory_(){
+    historyRenderedDay = todayISO();
+    $("historyCompactHead").hidden = false;
+    $("historyCompactFooter").hidden = false;
+    const list = historySearchItems_();
+    const todayCount = history.filter(isEntryCopiedToday).length;
+    $("historyToday").textContent = "วันนี้ · " + todayCount;
+    $("historyAll").textContent = "ทั้งหมด · " + history.length;
+    $("historyToday").setAttribute("aria-pressed",String(!showAllHistory));
+    $("historyAll").setAttribute("aria-pressed",String(showAllHistory));
+    $("historyVisibleCount").textContent = (historySearch ? "ผลค้นหา" : (showAllHistory ? "ประวัติทั้งหมด" : historyDateLabel_(Date.now()))) + " · " + list.length + " รายการ";
+    historyRowChecks.clear();
+    const frag = document.createDocumentFragment();
+    let previousDay = "";
+    for (const item of list){
+      const day = localCopyDayKey(item.createdAt);
+      if(showAllHistory && day !== previousDay){
+        const date = document.createElement("div");
+        date.className = "history-date";
+        date.textContent = historyDateLabel_(item.createdAt);
+        frag.appendChild(date);
+        previousDay = day;
+      }
+      const row = document.createElement("div");
+      row.className = "histItem";
+      row.dataset.historyId = item.id;
+      const inner = document.createElement("div");
+      inner.className = "histRow";
+      const label = document.createElement("label");
+      label.className = "history-check";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.className = "check";
+      cb.setAttribute("aria-label","เลือก " + [item.account,item.branchCode,item.branchName].filter(Boolean).join(" "));
+      label.appendChild(cb);
+      const branch = document.createElement("label");
+      branch.className = "history-branch";
+      // Clicking the main store text also activates this exact checkbox.
+      cb.id = "history-row-check-" + historyRowChecks.size;
+      branch.htmlFor = cb.id;
+      const acc = document.createElement("span");
+      acc.className = "history-account";
+      acc.textContent = [item.account,item.branchCode].filter(Boolean).join(" · ") || "ไม่ระบุ Account / รหัส";
+      const title = document.createElement("strong");
+      title.textContent = item.branchName || "ไม่ระบุชื่อสาขา";
+      const meta = document.createElement("span");
+      meta.className = "history-meta";
+      const reportDay = parseISODate(item.reportDateISO);
+      meta.textContent = "บันทึก " + new Date(item.createdAt).toLocaleTimeString("th-TH",{hour:"2-digit",minute:"2-digit",hour12:false}) + " · รายงาน " + (reportDay ? formatSummaryDateGregorian4(reportDay) : (item.reportDateISO || "-"));
+      branch.append(acc,title,meta);
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "history-more";
+      more.setAttribute("aria-label","เพิ่มเติม " + title.textContent);
+      more.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></svg>';
+      more.addEventListener("click",()=>openHistorySheet_(item.id,more));
+      cb.addEventListener("change",()=>{
+        // A day can roll over while the popup remains open.
+        if(!showAllHistory && !isEntryCopiedToday(item)){ renderHistory(); return; }
+        claimHistorySelection_();
+        if(cb.checked) selectedIds.add(item.id);
+        else selectedIds.delete(item.id);
+        saveUIState();
+        updateCompactSelection_();
+      });
+      inner.append(label,branch,more);
+      row.appendChild(inner);
+      frag.appendChild(row);
+      historyRowChecks.set(item.id,cb);
+    }
+    if(!list.length){
+      const empty = document.createElement("div");
+      empty.className = "history-empty";
+      empty.textContent = historySearch ? "ไม่พบรายการที่ตรงกับคำค้นหา"
+        : history.length ? "วันนี้ยังไม่มีประวัติ — เลือกแท็บทั้งหมดเพื่อดูย้อนหลัง" : "ยังไม่มีประวัติ — เมื่อ SAVE หรือ COPY รายงาน จะแสดงที่นี่";
+      frag.appendChild(empty);
+    }
+    histList.replaceChildren(frag);
+    updateCompactSelection_();
+    if(historySheetId && !history.some(item=>item.id===historySheetId)) closeHistorySheet_();
+  }
+
+  function switchHistoryTab_(all){
+    if(showAllHistory === all) return;
+    showAllHistory = all;
+    saveUIState();
+    renderHistory();
+    document.scrollingElement.scrollTop = 0;
+  }
+
+  function selectCompactVisible_(){
+    if(historyRenderedDay !== todayISO()){ renderHistory(); }
+    const list = historySearchItems_();
+    if(!list.length) return;
+    claimHistorySelection_();
+    const ids = list.map(item=>item.id);
+    const allSelected = ids.every(id=>selectedIds.has(id));
+    ids.forEach(id=>allSelected ? selectedIds.delete(id) : selectedIds.add(id));
+    saveUIState();
+    updateCompactSelection_();
+  }
+
+  function openHistorySheet_(id,trigger){
+    const item = history.find(entry=>entry.id===id);
+    if(!item) return;
+    const dialog = $("historyActionSheet");
+    if(dialog.open || historyCopyBusy) return;
+    historySheetId = id;
+    historySheetTrigger = trigger;
+    $("historySheetTitle").textContent = item.branchName || "ไม่ระบุชื่อสาขา";
+    $("historySheetSub").textContent = [item.account,item.branchCode].filter(Boolean).join(" · ");
+    $("historyPreviewText").textContent = item.reportText;
+    $("historySheetMessage").hidden = true;
+    $("historySheetMessage").textContent = "";
+    $("historySheetActions").hidden = false;
+    $("historySheetPreview").hidden = true;
+    dialog.showModal();
+  }
+
+  function closeHistorySheet_(){
+    const dialog = $("historyActionSheet");
+    if(dialog.open) dialog.close();
+    historySheetId = null;
+    $("historyPreviewText").textContent = "";
+    if(historySheetTrigger && historySheetTrigger.isConnected) historySheetTrigger.focus({preventScroll:true});
+    historySheetTrigger = null;
+  }
+
+  async function copyHistoryFromSheet_(item,openLine){
+    if(historyCopyBusy) return;
+    historyCopyBusy = true;
+    $("historySheetMessage").hidden = true;
+    const buttons = $("historyActionSheet").querySelectorAll("[data-history-action]");
+    buttons.forEach(button=>button.disabled=true);
+    try{
+      const ok = await copyToClipboard(item.reportText || "");
+      if(!ok){
+        setStatus("err","คัดลอกไม่สำเร็จ");
+        $("historySheetMessage").textContent = "คัดลอกไม่สำเร็จ — ลองอีกครั้ง";
+        $("historySheetMessage").hidden = false;
+        return;
+      }
+      setStatus("ok","คัดลอกจากประวัติแล้ว");
+      closeHistorySheet_();
+      showToast("คัดลอกแล้ว ✅");
+      if(openLine){ openUrl(getLineUrlByAccount(item.account)); showToast("เปิด LINE กลุ่มแล้ว"); }
+    }finally{
+      historyCopyBusy=false;
+      buttons.forEach(button=>button.disabled=false);
+    }
+  }
+
+  function confirmHistorySelection_(){
+    if(pruneSelectedIds()) saveUIState();
+    const selectedItems = activeHistorySelection_();
+    if(!selectedItems.length){ if(HISTORY_MODE) updateCompactSelection_(); return; }
+    const owner = historyTab_();
+    const ids = selectedItems.map(item=>item.id).sort();
+    openConfirm("ยืนยันลบประวัติ", "ลบประวัติที่เลือกในแท็บ"+(owner==="today"?"วันนี้":"ทั้งหมด")+" จำนวน "+ids.length+" รายการใช่ไหม?\nข้อมูล Report ที่บันทึกในระบบจะไม่ถูกลบ", ()=>{
+      // Fail closed if scope/selection changes while confirmation is open.
+      const current = activeHistorySelection_();
+      if(historyTab_()!==owner || JSON.stringify(current.map(item=>item.id).sort())!==JSON.stringify(ids)){
+        showToast("รายการที่เลือกเปลี่ยนไป กรุณายืนยันใหม่");
+        return;
+      }
+      clearHistoryItems(current);
+    });
+  }
+
+  function initCompactHistory_(){
+    $("historyToday").addEventListener("click",()=>switchHistoryTab_(false));
+    $("historyAll").addEventListener("click",()=>switchHistoryTab_(true));
+    $("historySearch").addEventListener("input",event=>{historySearch=event.target.value;renderHistory();});
+    $("historySelectVisible").addEventListener("click",selectCompactVisible_);
+    $("historyCompactSummary").addEventListener("click",()=>{if(historyRenderedDay!==todayISO())renderHistory();doSummary();});
+    $("historyCompactDelete").addEventListener("click",confirmHistorySelection_);
+    const dialog=$("historyActionSheet");
+    $("historySheetClose").addEventListener("click",closeHistorySheet_);
+    dialog.addEventListener("cancel",event=>{event.preventDefault();closeHistorySheet_();});
+    dialog.addEventListener("click",event=>{
+      if(event.target===dialog){
+        const rect=dialog.getBoundingClientRect();
+        if(event.clientX<rect.left || event.clientX>rect.right || event.clientY<rect.top || event.clientY>rect.bottom)closeHistorySheet_();
+        return;
+      }
+      const action=event.target.closest("[data-history-action]")?.dataset.historyAction;
+      if(!action || historyCopyBusy) return;
+      const item=history.find(entry=>entry.id===historySheetId);
+      if(!item){closeHistorySheet_();return;}
+      if(action==="preview"){
+        $("historySheetActions").hidden=true;
+        $("historySheetPreview").hidden=false;
+        $("historyPreviewBack").focus();
+      }else if(action==="delete"){
+        closeHistorySheet_();
+        openConfirm("ยืนยันลบรายการ",[item.account,item.branchCode,item.branchName].join(" ")+"\nต้องการลบประวัติรายการนี้ใช่ไหม?",()=>deleteHistoryEntry(item.id));
+      }else if(action==="copy" || action==="line"){ copyHistoryFromSheet_(item,action==="line"); }
+    });
+    $("historyPreviewBack").addEventListener("click",()=>{
+      $("historySheetPreview").hidden=true;$("historySheetActions").hidden=false;
+      dialog.querySelector('[data-history-action="preview"]').focus();
+    });
+    const recheckDay=()=>{if(historyRenderedDay!==todayISO())renderHistory();};
+    document.addEventListener("visibilitychange",()=>{if(!document.hidden)recheckDay();});
+    window.addEventListener("focus",recheckDay);
   }
 
   function openConfirm(title, text, onYes){
@@ -2834,7 +3153,7 @@
   function buildSummaryText(){
     const d = parseISODate(reportDate.value) || new Date();
     const dateLine = formatSummaryDateGregorian4(d);
-    const selectedItems = history.filter((item) => selectedIds.has(item.id));
+    const selectedItems = activeHistorySelection_();
     selectedItems.sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0));
 
     const lines = [];
@@ -3082,6 +3401,7 @@
       return;
     }
 
+    claimHistorySelection_();
     const visibleIds = list.map((item) => item.id);
     const allSelected = visibleIds.every((id) => selectedIds.has(id));
     if (allSelected){
@@ -3094,18 +3414,7 @@
     renderHistory();
   });
 
-  if (btnClearAll) btnClearAll.addEventListener("click", () => {
-    const selectedItems = history.filter((item) => selectedIds.has(item.id));
-    if (!selectedItems.length){
-      showToast("เลือกรายการที่ต้องการลบก่อน");
-      return;
-    }
-    openConfirm(
-      "ยืนยันล้างประวัติ",
-      `ต้องการลบประวัติที่เลือกไว้ใช่ไหม?\n(จะลบ ${selectedItems.length} รายการ)`,
-      () => clearHistoryItems(selectedItems)
-    );
-  });
+  if (btnClearAll) btnClearAll.addEventListener("click", confirmHistorySelection_);
 
   btnResetForm.addEventListener("click", () => {
     openConfirm(
@@ -3276,7 +3585,9 @@
       document.body.classList.add("history-only");
       loadHistory();
       loadUIState();
-      if (pruneSelectedIds()) saveUIState();
+      pruneSelectedIds();
+      saveUIState();
+      initCompactHistory_();
       renderHistory();
       return;
     }
@@ -3319,6 +3630,13 @@
   }
 
   window.addEventListener("storage", (event) => {
+    if (HISTORY_MODE && (event.key === STORE_UI || event.key === STORE_HISTORY)){
+      if(event.key === STORE_UI) loadUIState();
+      else { deletedHistoryIds = loadDeletedHistoryIds(); history = readStoredHistory(); }
+      pruneSelectedIds();
+      renderHistory();
+      return;
+    }
     if (event.key !== STORE_HISTORY_DELETED) return;
     deletedHistoryIds = loadDeletedHistoryIds();
     history = history.filter((item) => !deletedHistoryIds.has(item.id));
