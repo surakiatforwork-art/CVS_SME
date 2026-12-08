@@ -15,7 +15,7 @@ assert.equal((css.match(new RegExp(rule.source,'g'))||[]).length,1);
 const old=css.replace(rule,'');
 const inline=html.match(/<style>([\s\S]*?)<\/style>/)[1];
 const start=html.indexOf('      var navHtml =');
-const fragment=html.slice(start,html.indexOf('      var markerOptions =',start));
+const fragment=html.slice(start,html.indexOf('      var id=String(p.id);',start));
 function popup(visited){
  const ctx={p:{id:'fixture',name:'7-ELEVEN สาขาตัวอย่าง',visited,lastVisitedDate:'2026-12-06'},link:true,hasActiveRouteFor_:()=>false,escapeHtml:String,formatLastVisited:String,window:{}};
  vm.createContext(ctx);vm.runInContext(fragment,ctx);

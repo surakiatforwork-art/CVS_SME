@@ -4368,11 +4368,8 @@
     }catch(e){}
   }
 
-  function renderMap(){
+  function renderMap(forceFull){
     if(!map || !placesLayer) return;
-
-    placesLayer.clearLayers();
-    markerById.clear();
 
     var allItems = filteredPlaces(true).filter(hasLatLng_);
     var items = allItems;
@@ -4383,6 +4380,28 @@
         items = items.filter(function(place){ return bounds.contains([Number(place.lat), Number(place.lng)]); });
       }
     }
+    // Only reuse the same ordered set in the same sheet, map and DOM layer.
+    var ids=items.map(function(p){return String(p.id);});
+    var previous=renderMap._previous;
+    // Optional local escape hatch; a storage failure never blocks rendering.
+    var enabled=true;
+    try{enabled=localStorage.getItem('PT_CVS_MAP_RENDER_V1')!=='legacy';}catch(e){}
+    var reuse=forceFull!==true && enabled && MAP_MARKER_RENDERER.mode==='dom'  && !MAP_VIEWPORT_MARKERS.enabled &&
+      previous && previous.mode===MAP_MARKER_RENDERER.mode && !previous.viewport && previous.map===map && previous.layer===placesLayer &&
+      previous.sheet===String(CURRENT_SHEET||'') && previous.ids.length===ids.length &&
+      ids.every(function(id,i){return id===previous.ids[i];}) &&
+      new Set(ids).size===ids.length && markerById.size===ids.length &&
+      placesLayer.getLayers().length===ids.length &&
+      ids.every(function(id){var mk=markerById.get(id);return mk && mk._cvsRenderModel && placesLayer.hasLayer(mk) && typeof mk.setIcon==="function" && typeof mk.setPopupContent==="function" && typeof mk.isPopupOpen==="function";});
+    try{
+    if(reuse){
+      // Preserve existing popup-close behavior, without closing unrelated popups.
+      markerById.forEach(function(mk){if(mk.isPopupOpen())mk.closePopup();});
+    }else{
+      placesLayer.clearLayers();
+      markerById.clear();
+    }
+    renderMap._previous=null;
     items.forEach(function(p){
       var link = getOpenLink(p);
 
@@ -4417,6 +4436,21 @@
         '<div class="map-actions">' + navHtml + reportHtml + doneHtml + '</div>' + editHtml +
         '</div>';
 
+      var id=String(p.id);
+      var model={lat:Number(p.lat),lng:Number(p.lng),popup:popup,
+        iconKey:visitWarning?'warning:'+String(markerState.color):p.visited?'visited':'unvisited',
+        account:p.account};
+      if(reuse){
+        var oldMarker=markerById.get(id),old=oldMarker._cvsRenderModel;
+        if(old.lat!==model.lat||old.lng!==model.lng)oldMarker.setLatLng([p.lat,p.lng]);
+        if(old.iconKey!==model.iconKey){
+          oldMarker.setIcon(visitWarning?window.CVSVisitExpiryUI.icon(L,markerState.color):
+            p.visited?new L.Icon.Default({className:'marker-visited'}):new L.Icon.Default());
+        }
+        if(old.popup!==model.popup)oldMarker.setPopupContent(popup);
+        oldMarker._cvsRenderModel=model;
+        return;
+      }
       var markerOptions = MAP_MARKER_RENDERER.mode === 'canvas'
         ? {
           renderer: placesCanvasRenderer,
@@ -4436,10 +4470,18 @@
         closeButton:false,
         closeOnClick:true
       });
-      mk.on('popupopen', function(){ refreshReportConfigCache_(p.account); });
-      markerById.set(String(p.id), mk);
+      mk._cvsRenderModel=model;
+      mk.on('popupopen',function(){refreshReportConfigCache_(mk._cvsRenderModel.account);});
+      markerById.set(id,mk);
     });
 
+    }catch(err){
+      renderMap._previous=null;
+      if(!reuse)throw err;
+      // Partial incremental update: restore the complete original render path.
+      return renderMap(true);
+    }
+    renderMap._previous={mode:MAP_MARKER_RENDERER.mode,viewport:MAP_VIEWPORT_MARKERS.enabled,map:map,layer:placesLayer,sheet:String(CURRENT_SHEET||''),ids:ids};
     if(!mapState.userInteracted && !mapState.autoFitted){
       var pts = [];
       if(currentLatLng) pts.push([currentLatLng.lat, currentLatLng.lng]);
