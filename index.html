@@ -3452,6 +3452,8 @@
   }
 
   function showLoading(){
+    renderList._previous=null;
+    gpsListDeferred_=false;
     $('list').innerHTML =
       '<div class="center">' +
         '<div class="spinner"></div>' +
@@ -4307,10 +4309,13 @@
     return writeHistoryArray(window, arr);
   }
 
+  var gpsListDeferred_ = false;
   function renderList(){
+    gpsListDeferred_ = false;
     renderHeader();
 
     if(META.total > 0 && META.remaining === 0){
+      renderList._previous=null;
       $('list').innerHTML =
         '<div class="center">' +
           '<div style="font-size:18px;font-weight:1000;color:#064e46">ครบแล้ว 🎉</div>' +
@@ -4325,11 +4330,12 @@
 
     var items = filteredPlaces();
     if(items.length === 0){
+      renderList._previous=null;
       $('list').innerHTML = '<div class="center">ไม่พบรายการ (ลองล้างคำค้นหา หรือกดรีเฟรช)</div>';
       return;
     }
 
-    var html = '';
+    var rows = [];
     for(var i=0;i<items.length;i++){
       var p = items[i];
       var hasLL = hasLatLng_(p);
@@ -4337,7 +4343,7 @@
 
       var lastText = formatLastVisited(p.lastVisitedDate);
 
-      html +=
+      var rowHtml =
         '<div class="item" data-id="' + escapeHtml(p.id) + '">' +
           '<div class="name">[' + escapeHtml(p.id) + '] ' + escapeHtml(p.name) + '</div>' +
           '<div class="sub">' + locText + '</div>' +
@@ -4348,8 +4354,54 @@
             '<button class="a-btn a-done" data-act="done" type="button"><b>ไปแล้ว</b></button>' +
           '</div>' +
         '</div>';
+      rows.push({id:String(p.id),html:rowHtml});
     }
-    $('list').innerHTML = html;
+    renderListRows_(rows);
+  }
+
+  // Rows hold display HTML, never business objects or Report payloads.
+  // Event delegation keeps looking up the latest PLACES on every click.
+  function renderListRows_(rows){
+    var list=$('list'), sheet=String(CURRENT_SHEET||''), previous=renderList._previous;
+    var enabled=true;
+    try{enabled=localStorage.getItem('PT_CVS_LIST_RENDER_V2')!=='legacy';}catch(e){}
+    var unique=new Set(rows.map(function(r){return r.id;})).size===rows.length;
+    var reuse=enabled && unique && previous && previous.list===list && previous.sheet===sheet &&
+      list.children.length===previous.rows.length &&
+      previous.rows.every(function(r,i){return list.children[i]===r.node && r.node.getAttribute('data-id')===r.id;});
+    renderList._previous=null;
+    try{
+      if(reuse){
+        var byId=new Map(previous.rows.map(function(r){return [r.id,r];}));
+        var wanted=new Set(rows.map(function(r){return r.id;}));
+        previous.rows.forEach(function(r){if(!wanted.has(r.id))r.node.remove();});
+        var cursor=list.firstElementChild, template=document.createElement('template');
+        rows.forEach(function(r){
+          var old=byId.get(r.id);
+          if(old && old.html===r.html){r.node=old.node;}
+          else{
+            template.innerHTML=r.html;
+            r.node=template.content.firstElementChild;
+            if(!r.node || r.node.getAttribute('data-id')!==r.id)throw Error('List row identity');
+            if(old){
+              if(cursor===old.node)cursor=old.node.nextElementSibling;
+              old.node.remove();
+            }
+          }
+          if(r.node!==cursor)list.insertBefore(r.node,cursor);
+          cursor=r.node.nextElementSibling;
+        });
+      }else{
+        list.innerHTML=rows.map(function(r){return r.html;}).join('');
+        rows.forEach(function(r,i){r.node=list.children[i];});
+      }
+      if(unique && list.children.length===rows.length && rows.every(function(r,i){return r.node===list.children[i] && r.node.getAttribute('data-id')===r.id;})){
+        renderList._previous={list:list,sheet:sheet,rows:rows};
+      }
+    }catch(err){
+      // Full render is the original safe behavior; never retain partial state.
+      list.innerHTML=rows.map(function(r){return r.html;}).join('');
+    }
   }
 
   function fitFrameNow(force){
@@ -4402,6 +4454,10 @@
       markerById.clear();
     }
     renderMap._previous=null;
+    var expiryUI=window.CVSVisitExpiryUI;
+    var readMarkerState=expiryUI && typeof expiryUI.createMarkerStateReader==='function'
+      ? expiryUI.createMarkerStateReader()
+      : function(p){return expiryUI?expiryUI.markerState(p):{kind:p.visited?"visited":"unvisited"};};
     items.forEach(function(p){
       var link = getOpenLink(p);
 
@@ -4423,7 +4479,7 @@
         '</div>';
 
       var lastTextMap = formatLastVisited(p.lastVisitedDate);
-      var markerState = window.CVSVisitExpiryUI ? window.CVSVisitExpiryUI.markerState(p) : {kind:p.visited?"visited":"unvisited"};
+      var markerState = readMarkerState(p);
       var visitWarning = markerState.kind === "warning";
 
       var popup =
@@ -5019,6 +5075,8 @@
           return false;
         }
         $('badgeText').textContent = 'ผิดพลาด';
+        renderList._previous=null;
+        gpsListDeferred_=false;
         $('list').innerHTML =
           '<div class="center">โหลดไม่สำเร็จ<br><span class="warn">' +
           escapeHtml(res && res.message ? res.message : 'ไม่ทราบสาเหตุ') +
@@ -5049,6 +5107,8 @@
         return false;
       }
       $('badgeText').textContent = 'ผิดพลาด';
+      renderList._previous=null;
+      gpsListDeferred_=false;
       $('list').innerHTML =
         '<div class="center">โหลดไม่สำเร็จ<br><span class="warn">' + escapeHtml(err && err.message ? err.message : String(err)) + '</span></div>';
     }
@@ -5321,7 +5381,9 @@
     if(activeWebRoute) updateActiveWebRoute_(next);
     if($('sortMode').value === 'nearest' && (!realtime || Date.now() - lastRealtimeRenderAt > 2500)){
       lastRealtimeRenderAt = Date.now();
-      renderList();
+      if(realtime && $('pageMap').classList.contains('active')){
+        gpsListDeferred_=true;
+      }else renderList();
       if(map) renderMap();
     }else if(!realtime && map){
       renderMap();
@@ -5452,7 +5514,7 @@
 
     $('tabList').classList.toggle('active', !isMap);
     $('tabMap').classList.toggle('active', isMap);
-
+    if(!isMap && gpsListDeferred_)renderList();
     if(isMap){
       initMap();
       refreshAfterAdminExpiry_();

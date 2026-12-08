@@ -26,6 +26,8 @@ try{
   const state=CVSVisitExpiryUI.markerState;
   let prefs={warningDays:1,color:'yellow'};
   CVSVisitExpiryUI.markerState=(p)=>state(p,new Date(),prefs);
+  const createReader=CVSVisitExpiryUI.createMarkerStateReader;
+  CVSVisitExpiryUI.createMarkerStateReader=()=>createReader(new Date(),prefs);
   const row=(i)=>({id:String(i),name:'ร้าน '+i,lat:13.7+i*.0001,lng:100.5+i*.0001,visited:i%3===0,account:'A',lastVisitedDate:day(i%5),visitExpiryDays:3});
   const models=()=>Array.from(markerById,([id,m])=>({id,lat:m.getLatLng().lat,lng:m.getLatLng().lng,popup:m.getPopup().getContent(),icon:m.options.icon.options.className||'',url:m.options.icon.options.iconUrl}));
   const eq=(a,b)=>ok(JSON.stringify(a)===JSON.stringify(b),'model parity');

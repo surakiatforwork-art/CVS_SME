@@ -23,16 +23,33 @@
   const n=Number(place&&place.visitExpiryDays);
   return Number.isInteger(n)&&n>=1&&n<=30?n:0;
  }
- function markerState(place,now=new Date(),settings=read()){
+ // Both the single-row API and render-local reader use the same policy.
+ function markerStateWithContext(place,prefs,day,lastDay){
   if(!place||!place.visited)return {kind:"unvisited"};
-  const limit=policyDays(place),prefs=normalize(settings);
+  const limit=policyDays(place);
   if(!limit||prefs.warningDays===0)return {kind:"visited"};
-  const last=dateNumber(place.lastVisitedDate);
+  const last=lastDay(place.lastVisitedDate);
   if(last===null)return {kind:"visited"};
-  const age=dateNumber(today(now))-last;
+  const age=day()-last;
   const lead=Math.min(prefs.warningDays,Math.max(0,limit-1));
   if(age<1 || (age<limit && age<limit-lead))return {kind:"visited"};
   return {kind:"warning",color:colors[prefs.color],overdue:age>=limit};
+ }
+ function markerState(place,now=new Date(),settings=read()){
+  return markerStateWithContext(place,normalize(settings),()=>dateNumber(today(now)),dateNumber);
+ }
+ // Short-lived, render-local snapshot only. No data is cached across renders.
+ // Fresh settings and Bangkok date are used next render, even across midnight.
+ function createMarkerStateReader(now=new Date(),settings=read()){
+  const prefs=normalize(settings), dates=new Map();
+  let day;
+  const getDay=()=>{if(day===undefined)day=dateNumber(today(now));return day;};
+  const getLast=value=>{
+   if(typeof value!=="string")return null;
+   if(!dates.has(value))dates.set(value,dateNumber(value));
+   return dates.get(value);
+  };
+  return place=>markerStateWithContext(place,prefs,getDay,getLast);
  }
  function pinSvg(color){
   if(!Object.values(colors).includes(color))color=colors.yellow;
@@ -66,5 +83,5 @@
   });
  }
  if(root.document)document.addEventListener("DOMContentLoaded",bindControls);
- root.CVSVisitExpiryUI={normalize,read,write,markerState,pinSvg,icon,loadControls,saveControls};
+ root.CVSVisitExpiryUI={normalize,read,write,markerState,createMarkerStateReader,pinSvg,icon,loadControls,saveControls};
 })(typeof window!=="undefined"?window:globalThis);
