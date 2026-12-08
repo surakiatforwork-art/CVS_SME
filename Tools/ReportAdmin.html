@@ -15,7 +15,7 @@
 <body>
 <main class="shell">
   <h1>ตั้งค่ารายงาน</h1><p class="hint">รายการนี้เป็น config กลางของแต่ละ account</p>
-  <section class="card"><label>Account<select id="account"><option>7-ELEVEN</option><option>CJ MORE</option><option>LAWSON</option><option>MINI BIG C</option><option>VILLA MARKET</option><option>LOTUS'S GO FRESH</option><option>JIFFY</option><option>TOPS DAILY</option></select></label><div class="actions" style="margin-top:10px"><button class="soft" id="update">อัปเดท</button><button class="soft" id="sync">Sync</button></div><div class="status" id="status">กำลังโหลด...</div></section>
+  <section class="card"><label>Account<select id="account"><option>7-ELEVEN</option><option>CJ MORE</option><option>LAWSON</option><option>MINI BIG C</option><option>VILLA MARKET</option><option>LOTUS'S GO FRESH</option><option>JIFFY</option><option>TOPS DAILY</option></select></label><div class="actions" style="margin-top:10px"><button class="soft" id="update">อัปเดท</button><button class="soft" id="sync">Sync</button><button class="danger" id="discardDraft" hidden type="button">ล้าง Draft ในเครื่อง</button></div><div class="status" id="status">กำลังโหลด...</div></section>
   <section class="card" id="syncHistoryCard"><strong>ประวัติ Sync</strong><p class="hint" style="margin:8px 0">ข้อมูลย้อนหลังและรายการที่ต้องตรวจสอบ</p><div id="syncHistory" class="status" aria-live="polite">กด Sync เพื่อดูผลล่าสุด</div></section>
   <section class="card"><div class="tabs"><button class="active" data-kind="sku">สินค้า</button><button data-kind="summary">หัวข้อสรุป</button><button data-kind="promotion">สื่อโปรโมชั่น</button></div><div class="row" style="margin-top:14px"><strong class="grow" id="listTitle">สินค้า</strong></div><div id="list"></div></section>
   <div class="toolsMenu" id="toolsMenu" aria-hidden="true"><button id="toolSave">SAVE</button><button class="soft" id="toolReorder">จัดเรียง</button><button class="soft" id="toolAdd">+ เพิ่ม</button><button class="danger" id="toolCancel" hidden>ยกเลิก</button></div>
@@ -39,7 +39,38 @@
     clearAuthorization:PTWorkerAuth.clearSession,
     legacy:{}
   }) : null;
-  const $ = id => document.getElementById(id); const STORE='PT_REPORT_ADMIN_DRAFT_V1'; const ACCOUNT_STORE='PT_REPORT_ADMIN_LAST_ACCOUNT_V1'; const SKU_CATEGORIES=['📍สินค้าโฟม SMOOTHE','📍สินค้าครีม SMOOTHE','📍สินค้ายาสีฟัน DENTISTE','📍สินค้าแปรงสีฟัน DENTISTE']; let kind='sku', items=[], editing=null, syncing=false, reordering=false, dragState=null, reorderSnapshot=null; let drafts=JSON.parse(localStorage.getItem(STORE)||'{}');
+  const $ = id => document.getElementById(id); const STORE='PT_REPORT_ADMIN_DRAFT_V1'; const ACCOUNT_STORE='PT_REPORT_ADMIN_LAST_ACCOUNT_V1'; const SKU_CATEGORIES=['📍สินค้าโฟม SMOOTHE','📍สินค้าครีม SMOOTHE','📍สินค้ายาสีฟัน DENTISTE','📍สินค้าแปรงสีฟัน DENTISTE']; let kind='sku', items=[], editing=null, syncing=false, reordering=false, dragState=null, reorderSnapshot=null; let drafts={};
+  try{drafts=JSON.parse(localStorage.getItem(STORE)||'{}')||{};}catch(e){}
+  let loading=false,loadedAccount='',loadSequence=0,renderCache=null;
+  const clone=value=>JSON.parse(JSON.stringify(value));
+  function frozenDraft(){return USE_WORKER && !!drafts[account()]?.requestId}
+  function canEdit(){return !loading&&!syncing&&!frozenDraft()&&loadedAccount===account()}
+  function controls(){
+    const busy=loading||syncing,blocked=busy||loadedAccount!==account(),frozen=frozenDraft();
+    $('account').disabled=busy||reordering||$('modal').classList.contains('open');
+    $('list').inert=blocked||frozen;
+    $('list').setAttribute('aria-busy',String(busy));
+    $('toolAdd').disabled=blocked||frozen||reordering;
+    $('toolReorder').disabled=blocked||frozen;
+    $('toolSave').disabled=busy||reordering||(!drafts[account()]&&blocked);
+    $('update').disabled=busy||reordering;
+    $('sync').disabled=busy||reordering;
+    $('toolsFab').disabled=busy;
+    $('discardDraft').hidden=!USE_WORKER||!drafts[account()];
+    $('discardDraft').disabled=busy||reordering;
+    document.querySelectorAll('[data-kind]').forEach(b=>b.disabled=busy||reordering);
+  }
+  function saveDraftStorage(){localStorage.setItem(STORE,JSON.stringify(drafts))}
+  function publishVerifiedConfig(key,result){
+    if(!USE_WORKER||!result?.ok||!Array.isArray(result.items))return;
+    try{
+      const storageKey='PT_REPORT_CONFIG_CACHE_V1';
+      const cache=JSON.parse(localStorage.getItem(storageKey)||'{}')||{};
+      cache[key.trim().toUpperCase()]={version:result.version,result};
+      localStorage.setItem(storageKey,JSON.stringify(cache));
+    }catch(_){}
+  }
+
   const lastAccount=localStorage.getItem(ACCOUNT_STORE);if([...$('account').options].some(option=>option.value===lastAccount))$('account').value=lastAccount;
   const BUILTIN = {
     summary: [
@@ -58,36 +89,95 @@
   function jsonp(action, params={}, timeoutMs=15000){return new Promise((resolve,reject)=>{const cb='__rc_'+Date.now()+'_'+Math.random().toString(36).slice(2);const url=new URL(API_URL);url.searchParams.set('action',action);url.searchParams.set('callback',cb);Object.entries(params).forEach(([k,v])=>url.searchParams.set(k,String(v)));const script=document.createElement('script');const timer=setTimeout(()=>done(new Error('หมดเวลารอ API')),timeoutMs);function done(err,val){clearTimeout(timer);delete window[cb];script.remove();err?reject(err):resolve(val)}window[cb]=v=>done(null,v);script.onerror=()=>done(new Error('เชื่อมต่อ API ไม่สำเร็จ'));script.src=url;document.head.appendChild(script);});}
   function account(){return $('account').value} function itemOrder(item){return kind==='sku'?(Number((item.data||{}).formSort)||item.sort):item.sort} function visible(){return items.filter(x=>x.kind===kind).sort((a,b)=>itemOrder(a)-itemOrder(b))} function labelForKind(){return kind==='sku'?'สินค้า':kind==='summary'?'หัวข้อสรุปท้ายงาน':'สื่อโปรโมชั่น'}
   function includeBuiltin(){if(items.length)return;for(const [type,rows] of Object.entries(BUILTIN))for(const [id,label] of rows)if(!items.some(x=>x.kind===type&&x.id===id))items.push({account:account(),kind:type,id,sort:rows.findIndex(x=>x[0]===id)+1,active:true,data:{label},builtin:true})}
-  function persist(){items=items.map((item)=>({...item,account:account()}));drafts[account()]={items,updatedAt:Date.now(),requestId:drafts[account()]?.requestId||''};localStorage.setItem(STORE,JSON.stringify(drafts));status('บันทึกในเครื่องแล้ว · รอ Sync')}
-  async function load(force=false){
-    const currentAccount=account(),local=drafts[currentAccount];
-    if(local&&!force){items=local.items||[];includeBuiltin();render();status('ใช้ draft ในเครื่อง · รอ Sync');return}
-    status('กำลังโหลด...');showLoading(true);
-    try{
-      const r=USE_WORKER ? await ADMIN_CLIENT.getReportConfig(currentAccount) : await jsonp('getReportConfig',{account:currentAccount});
-      if(!r.ok)throw Error(r.message||r.error);
-      CONFIG_VERSIONS[currentAccount]=String(r.version||'');
-      items=r.items||[];includeBuiltin();render();status(`พร้อมใช้งาน ${items.length} รายการ config · ${USE_WORKER?'Worker':'Legacy'}`);
-    }catch(e){items=[];includeBuiltin();render();status(e.message,true)}
-    finally{showLoading(false)}
+  function persist(){
+    const key=account(),old=drafts[key];
+    if(USE_WORKER&&old?.requestId)throw Error('Draft กำลังรอการยืนยัน กรุณา SAVE ซ้ำก่อนแก้ไข');
+    items=items.map(item=>({...item,account:key}));
+    drafts[key]={items:clone(items),updatedAt:Date.now(),requestId:old?.requestId||'',baseVersion:old?.baseVersion??CONFIG_VERSIONS[key]};
+    saveDraftStorage();status('บันทึกในเครื่องแล้ว · รอ Sync');controls();
   }
-  function render(){ $('listTitle').textContent=labelForKind();const list=$('list');list.innerHTML='';list.classList.toggle('reorderMode',reordering);const rows=visible();if(!rows.length){list.innerHTML='<p class="hint">ยังไม่มีรายการ กด “เพิ่ม” เพื่อสร้างรายการแรก</p>';return}rows.forEach((item,index)=>{const d=item.data||{},el=document.createElement('div');el.dataset.id=item.id;const skuMeta=kind==='sku'?` · ${escape(d.family||'SME')} · ${escape(d.category||'ยังไม่กำหนดหมวด')} · ${d.defaultFlag==='focus'?'⭐':d.defaultFlag==='skip'?'❌':'ว่าง'}${account()==='7-ELEVEN'?' · PK '+PTOrderPkCatalog.resolve(item.id,d).pk+(!PTOrderPkCatalog.resolve(item.id,d).matched&&!PTOrderPkCatalog.resolve(item.id,d).configured?' (ยังไม่ยืนยัน)':''):''}`:'';const disabledMeta=item.active?'':' · ปิดใช้งาน';const orderLabel=kind==='sku'?'ลำดับ popup':'ลำดับ';const checked=item.active!==false?'checked':'';const toggleLabel=item.active!==false?'ปิดใช้งานรายการ':'เปิดใช้งานรายการ';el.className='item';el.innerHTML=reordering?`<div class="reorderRow"><button class="dragHandle" data-drag="${item.id}" aria-label="ลากเพื่อจัดเรียง ${escape(d.label||item.id)}">⠿</button><div class="reorderLabel">${escape(d.label||item.id)}</div></div>`:`<div class="itemHead"><div class="itemTitle">${escape(d.label||item.id)}</div><label class="activeToggle" title="${toggleLabel}"><input type="checkbox" data-active-toggle="${item.id}" ${checked} aria-label="${toggleLabel}"><span class="switchTrack"></span></label></div><div class="meta">${orderLabel} ${itemOrder(item)}${skuMeta}${disabledMeta}</div><div class="actions"><button class="soft" data-edit="${item.id}">แก้ไข</button><button class="soft" data-move="-1" data-id="${item.id}" ${index?'':'disabled'}>ขึ้น</button><button class="soft" data-move="1" data-id="${item.id}" ${index<rows.length-1?'':'disabled'}>ลง</button></div>`;list.appendChild(el)});}
+  async function load(force=false){
+    const key=account(),seq=++loadSequence,local=drafts[key];
+    loadedAccount='';editing=null;
+    if(local&&!force){
+      items=clone(local.items||[]);
+      if(!USE_WORKER)includeBuiltin();
+      if(local.baseVersion!==undefined)CONFIG_VERSIONS[key]=String(local.baseVersion);
+      loadedAccount=key;render();status(local.requestId?'มี Draft รอการยืนยัน · กด SAVE เพื่อลองใหม่':'ใช้ draft ในเครื่อง · รอ Sync');controls();return;
+    }
+    loading=true;controls();status('กำลังโหลด...');showLoading(true);
+    try{
+      const r=USE_WORKER ? await ADMIN_CLIENT.getReportConfig(key) : await jsonp('getReportConfig',{account:key});
+      if(seq!==loadSequence||key!==account())return;
+      if(!r.ok||!Array.isArray(r.items))throw Error(r.message||r.error||'Invalid config');
+      CONFIG_VERSIONS[key]=String(r.version||'');
+      items=clone(r.items);
+      if(!USE_WORKER||!r.version)includeBuiltin();
+      loadedAccount=key;
+      publishVerifiedConfig(key,r);
+      render();status('พร้อมใช้งาน '+items.length+' รายการ config · '+(USE_WORKER?'Worker':'Legacy'));
+    }catch(e){
+      if(seq!==loadSequence||key!==account())return;
+      items=[];render();status('โหลดไม่สำเร็จ · '+(e.message||'กรุณากดอัปเดท'),true);
+    }finally{if(seq===loadSequence){loading=false;showLoading(false);controls()}}
+  }
+  function render(){
+    $('listTitle').textContent=labelForKind();
+    const list=$('list'),rows=visible(),scope=JSON.stringify([account(),kind,reordering]);
+    list.classList.toggle('reorderMode',reordering);
+    if(!rows.length){
+      renderCache=null;list.innerHTML='<p class="hint">ยังไม่มีรายการ กด “เพิ่ม” เพื่อสร้างรายการแรก</p>';controls();return;
+    }
+    const unique=new Set(rows.map(item=>item.id)).size===rows.length;
+    const previous=renderCache;renderCache=null;
+    const reuse=unique&&previous&&previous.scope===scope&&list.children.length===previous.entries.length&&previous.entries.every((x,i)=>list.children[i]===x.node&&x.node.dataset.id===x.id);
+    const old=reuse?new Map(previous.entries.map(x=>[x.id,x])):new Map();
+    const entries=rows.map((item,index)=>{
+      const d=item.data||{},pk=kind==='sku'&&account()==='7-ELEVEN'?PTOrderPkCatalog.resolve(item.id,d):null;
+      const skuMeta=kind==='sku'?' · '+escape(d.family||'SME')+' · '+escape(d.category||'ยังไม่กำหนดหมวด')+' · '+(d.defaultFlag==='focus'?'⭐':d.defaultFlag==='skip'?'❌':'ว่าง')+(pk?' · PK '+pk.pk+(!pk.matched&&!pk.configured?' (ยังไม่ยืนยัน)':''):''):'';
+      const disabledMeta=item.active?'':' · ปิดใช้งาน',orderLabel=kind==='sku'?'ลำดับ popup':'ลำดับ',checked=item.active!==false?'checked':'',toggleLabel=item.active!==false?'ปิดใช้งานรายการ':'เปิดใช้งานรายการ',id=escape(item.id),label=escape(d.label||item.id);
+      const markup=reordering?
+       '<div class="reorderRow"><button class="dragHandle" data-drag="'+id+'" aria-label="ลากเพื่อจัดเรียง '+label+'">⠿</button><div class="reorderLabel">'+label+'</div></div>':
+       '<div class="itemHead"><div class="itemTitle">'+label+'</div><label class="activeToggle" title="'+toggleLabel+'"><input type="checkbox" data-active-toggle="'+id+'" '+checked+' aria-label="'+toggleLabel+'"><span class="switchTrack"></span></label></div><div class="meta">'+orderLabel+' '+escape(itemOrder(item))+skuMeta+disabledMeta+'</div><div class="actions"><button class="soft" data-edit="'+id+'">แก้ไข</button><button class="soft" data-move="-1" data-id="'+id+'" '+(index?'':'disabled')+'>ขึ้น</button><button class="soft" data-move="1" data-id="'+id+'" '+(index<rows.length-1?'':'disabled')+'>ลง</button></div>';
+      const prior=old.get(item.id);
+      if(prior&&prior.markup===markup)return prior;
+      const node=document.createElement('div');node.className='item';node.dataset.id=item.id;node.innerHTML=markup;
+      return {id:item.id,markup,node};
+    });
+    if(reuse){
+      const wanted=new Set(entries.map(x=>x.node));
+      previous.entries.forEach(x=>{if(!wanted.has(x.node))x.node.remove()});
+      let cursor=list.firstElementChild;
+      for(const x of entries){if(x.node!==cursor)list.insertBefore(x.node,cursor);cursor=x.node.nextElementSibling;}
+    }else list.replaceChildren(...entries.map(x=>x.node));
+    if(unique)renderCache={scope,entries};
+    controls();
+  }
   function escape(v){return String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
   function setToolsOpen(on){if(syncing)on=false;$('toolsMenu').classList.toggle('open',on);$('toolsMenu').setAttribute('aria-hidden',String(!on));$('toolsFab').setAttribute('aria-expanded',String(on))}
   function setFabSyncing(on){const fab=$('toolsFab'),menu=$('toolsMenu'),symbol=fab.querySelector('.fabSymbol');fab.classList.toggle('is-syncing',on);fab.disabled=on;menu.classList.toggle('syncing',on);if(symbol)symbol.textContent=on?'⟳':'☰';fab.setAttribute('aria-label',on?'กำลัง Sync':'เปิดเครื่องมือ')}
   function setReorderMode(on){reordering=on;$('toolReorder').textContent=on?'เสร็จสิ้น':'จัดเรียง';$('toolReorder').classList.toggle('danger',on);$('toolReorder').classList.toggle('soft',!on);$('toolAdd').disabled=on;$('toolSave').disabled=on;$('toolCancel').hidden=!on;$('update').disabled=on;$('sync').disabled=on;document.querySelectorAll('[data-kind]').forEach(button=>button.disabled=on);render()}
   function flipMove(source, before){const list=$('list'),cards=[...list.querySelectorAll('.item')],first=new Map(cards.map(card=>[card,card.getBoundingClientRect()]));if(before)list.insertBefore(source,before);else list.appendChild(source);for(const card of cards){const old=first.get(card),now=card.getBoundingClientRect(),delta=old.top-now.top;if(!delta)continue;card.style.transition='none';card.style.transform=`translateY(${delta}px)`;requestAnimationFrame(()=>{card.style.transition='';card.style.transform=''})}}
-  function startDrag(event){if(!reordering||event.button!==0)return;const handle=event.target.closest('[data-drag]');if(!handle)return;const source=handle.closest('.item');if(!source)return;event.preventDefault();const rect=source.getBoundingClientRect(),ghost=source.cloneNode(true);ghost.className='dragGhost';ghost.style.setProperty('--drag-width',`${rect.width}px`);ghost.style.left=`${rect.left}px`;ghost.style.top=`${event.clientY}px`;document.body.appendChild(ghost);dragState={pointerId:event.pointerId,source,ghost};try{handle.setPointerCapture(event.pointerId)}catch(_){}}
+  function startDrag(event){if(!canEdit()||!reordering||event.button!==0)return;const handle=event.target.closest('[data-drag]');if(!handle)return;const source=handle.closest('.item');if(!source)return;event.preventDefault();const rect=source.getBoundingClientRect(),ghost=source.cloneNode(true);ghost.className='dragGhost';ghost.style.setProperty('--drag-width',`${rect.width}px`);ghost.style.left=`${rect.left}px`;ghost.style.top=`${event.clientY}px`;document.body.appendChild(ghost);dragState={pointerId:event.pointerId,source,ghost};try{handle.setPointerCapture(event.pointerId)}catch(_){}}
   function moveDrag(event){if(!dragState||event.pointerId!==dragState.pointerId)return;event.preventDefault();dragState.ghost.style.top=`${event.clientY}px`;if(event.clientY<80)window.scrollBy(0,-14);if(event.clientY>innerHeight-80)window.scrollBy(0,14);const others=[...$('list').querySelectorAll('.item')].filter(card=>card!==dragState.source);const before=others.find(card=>event.clientY<card.getBoundingClientRect().top+card.getBoundingClientRect().height/2);const currentNext=dragState.source.nextElementSibling;if(before!==currentNext&&before!==dragState.source)flipMove(dragState.source,before)}
   function endDrag(event){if(!dragState||event.pointerId!==dragState.pointerId)return;dragState.ghost.remove();dragState=null}
   function applyDraggedOrder(){const changedAt=new Date().toISOString();[...$('list').querySelectorAll('.item')].forEach((card,index)=>{const item=items.find(row=>row.kind===kind&&row.id===card.dataset.id);if(!item)return;item.updatedAt=changedAt;if(kind==='sku'){item.data=item.data||{};item.data.formSort=index+1}else item.sort=index+1})}
   function endActiveDrag(){if(!dragState)return;dragState.ghost.remove();dragState=null}
-  async function toggleReorder(){if(!reordering){reorderSnapshot=new Map(visible().map(item=>[item.id,itemOrder(item)]));setReorderMode(true);setToolsOpen(true);status('ลากจากไอคอนหกจุดไปวางตำแหน่งใหม่ แล้วกด “เสร็จสิ้น”');return}if(dragState)return;applyDraggedOrder();reorderSnapshot=null;setReorderMode(false);persist();await saveOnly()}
+  async function toggleReorder(){if(!canEdit())return;if(!reordering){reorderSnapshot=new Map(visible().map(item=>[item.id,itemOrder(item)]));setReorderMode(true);setToolsOpen(true);status('ลากจากไอคอนหกจุดไปวางตำแหน่งใหม่ แล้วกด “เสร็จสิ้น”');return}if(dragState)return;applyDraggedOrder();reorderSnapshot=null;setReorderMode(false);persist();await saveOnly()}
   function cancelReorder(){endActiveDrag();if(reorderSnapshot){items.filter(item=>item.kind===kind).forEach(item=>{const order=reorderSnapshot.get(item.id);if(order===undefined)return;if(kind==='sku'){item.data=item.data||{};item.data.formSort=order}else item.sort=order})}reorderSnapshot=null;setReorderMode(false);setToolsOpen(false);status('ยกเลิกการจัดเรียงแล้ว')}
-  function open(item){editing=item||null;const d=item?.data||{},isSku=kind==='sku',nextSort=Math.max(0,...items.map(x=>x.sort||0))+10,nextFormSort=Math.max(0,...items.filter(x=>x.kind==='sku').map(x=>Number((x.data||{}).formSort)||x.sort||0))+10;$('formTitle').textContent=item?'แก้ไขรายการ':'เพิ่ม '+labelForKind();$('label').value=d.label||'';$('family').value=d.family||'SME';$('category').value=SKU_CATEGORIES.includes(d.category)?d.category:'';$('category').disabled=!isSku;$('formSort').value=d.formSort??(item?.sort??nextFormSort);$('formSort').disabled=!isSku;$('defaultFlag').value=d.defaultFlag||'';const orderMeta=PTOrderPkCatalog.resolve(item?.id,d);$('barcode').value=d.barcode||orderMeta.barcode;$('pk').value=d.pk||orderMeta.pk;$('sort').value=item?.sort??nextSort;$('sort').disabled=isSku;$('remove').style.display=item?'block':'none';['familyWrap','categoryWrap','formSortWrap','flagWrap'].forEach(id=>$(id).style.display=isSku?'block':'none');['barcodeWrap','pkWrap'].forEach(id=>$(id).style.display=isSku&&account()==='7-ELEVEN'?'block':'none');$('sortWrap').style.display=isSku?'none':'block';$('modal').classList.add('open')}
-  function close(){ $('modal').classList.remove('open') } function makeId(){return `${kind}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2,7)}`}
+  function open(item){if(!canEdit())return;editing=item||null;const d=item?.data||{},isSku=kind==='sku',nextSort=Math.max(0,...items.map(x=>x.sort||0))+10,nextFormSort=Math.max(0,...items.filter(x=>x.kind==='sku').map(x=>Number((x.data||{}).formSort)||x.sort||0))+10;$('formTitle').textContent=item?'แก้ไขรายการ':'เพิ่ม '+labelForKind();$('label').value=d.label||'';$('family').value=d.family||'SME';$('category').value=SKU_CATEGORIES.includes(d.category)?d.category:'';$('category').disabled=!isSku;$('formSort').value=d.formSort??(item?.sort??nextFormSort);$('formSort').disabled=!isSku;$('defaultFlag').value=d.defaultFlag||'';const orderMeta=PTOrderPkCatalog.resolve(item?.id,d);$('barcode').value=d.barcode||orderMeta.barcode;$('pk').value=d.pk||orderMeta.pk;$('sort').value=item?.sort??nextSort;$('sort').disabled=isSku;$('remove').style.display=item?'block':'none';['familyWrap','categoryWrap','formSortWrap','flagWrap'].forEach(id=>$(id).style.display=isSku?'block':'none');['barcodeWrap','pkWrap'].forEach(id=>$(id).style.display=isSku&&account()==='7-ELEVEN'?'block':'none');$('sortWrap').style.display=isSku?'none':'block';$('modal').classList.add('open');controls()}
+  function close(){ $('modal').classList.remove('open');editing=null;controls() } function makeId(){return `${kind}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2,7)}`}
   async function save(item){item.account=account();item.updatedAt=new Date().toISOString();const index=items.findIndex(x=>x.kind===item.kind&&x.id===item.id);if(index<0)items.push(item);else items[index]=item;persist()}
-  function sameConfig(remote, local){const key=x=>`${x.kind}:${x.id}`;const left=[...remote].sort((a,b)=>key(a).localeCompare(key(b)));const right=[...local].sort((a,b)=>key(a).localeCompare(key(b)));return left.length===right.length&&left.every((item,index)=>key(item)===key(right[index])&&item.sort===right[index].sort&&(item.active!==false)===(right[index].active!==false)&&JSON.stringify(item.data||{})===JSON.stringify(right[index].data||{}))}
+  function canonical(value){
+    if(Array.isArray(value))return value.map(canonical);
+    if(value&&typeof value==='object')return Object.fromEntries(Object.keys(value).sort().filter(k=>value[k]!==undefined).map(k=>[k,canonical(value[k])]));
+    return value;
+  }
+  function sameConfig(remote,local){
+    const key=x=>x.kind+':'+x.id;
+    const normalize=rows=>[...rows].sort((a,b)=>key(a).localeCompare(key(b))).map(x=>[key(x),Number(x.sort||0),x.active!==false,canonical(x.data||{})]);
+    return JSON.stringify(normalize(remote))===JSON.stringify(normalize(local));
+  }
   function makeRequestId(){return `rc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2,9)}`}
   async function refreshSyncHistory(){
     if(!USE_WORKER)return;
@@ -122,27 +212,35 @@
     }
   }
   async function storePendingReportDraft(){
-    const currentAccount=account(),local=drafts[currentAccount];
+    const key=account(),local=drafts[key];
     if(!local)return false;
-    local.items=(local.items||[]).map(item=>({...item,account:currentAccount}));
-    local.requestId=local.requestId||makeRequestId();
-    drafts[currentAccount]=local;
-    localStorage.setItem(STORE,JSON.stringify(drafts));
-    const result=await ADMIN_CLIENT.saveReportConfig(
-      currentAccount,local.items,local.requestId,CONFIG_VERSIONS[currentAccount]||''
-    );
-    CONFIG_VERSIONS[currentAccount]=String(result.version||'');
-    const verified=await ADMIN_CLIENT.getReportConfig(currentAccount);
-    if(!sameConfig(verified.items||[],local.items))throw Error('ข้อมูลบน Worker ไม่ตรงกับ draft');
-    CONFIG_VERSIONS[currentAccount]=String(verified.version||CONFIG_VERSIONS[currentAccount]||'');
-    delete drafts[currentAccount];localStorage.setItem(STORE,JSON.stringify(drafts));
-    items=verified.items||[];includeBuiltin();render();
+    if(!Array.isArray(local.items)||!local.items.length)throw Error('ต้องเหลืออย่างน้อยหนึ่งรายการ (ปิดใช้งานแทนการลบรายการสุดท้าย)');
+    const snapshot=clone(local.items.map(item=>({...item,account:key})));
+    let verified;
+    if(!local.baseVersion){
+      // Older drafts might lack a base revision. Only reconcile an exact match;
+      // never silently rebase and overwrite a more recent remote config.
+      verified=await ADMIN_CLIENT.getReportConfig(key);
+      if(!verified.ok||!sameConfig(verified.items||[],snapshot))throw Error('Draft ไม่มี Version ต้นทาง · ตรวจสอบก่อนล้าง Draft แล้วอัปเดทใหม่');
+    }else{
+      local.requestId=local.requestId||makeRequestId();
+      drafts[key]=local;saveDraftStorage();controls();
+      const result=await ADMIN_CLIENT.saveReportConfig(key,snapshot,local.requestId,String(local.baseVersion));
+      if(!result?.ok||!result.version)throw Error('ไม่ได้รับผลยืนยัน D1');
+      verified=await ADMIN_CLIENT.getReportConfig(key);
+      if(!verified.ok||String(verified.version)!==String(result.version)||!sameConfig(verified.items||[],snapshot))throw Error('ข้อมูลบน Worker ไม่ตรงกับ draft');
+    }
+    if(key!==account()||drafts[key]!==local)throw Error('Account หรือ Draft เปลี่ยนระหว่างบันทึก');
+    CONFIG_VERSIONS[key]=String(verified.version||'');
+    publishVerifiedConfig(key,verified);
+    delete drafts[key];saveDraftStorage();
+    items=clone(verified.items||[]);loadedAccount=key;render();
     return true;
   }
   async function saveOnly(){
     if(!USE_WORKER){await sync();return}
-    if(syncing)return;
-    syncing=true;setFabSyncing(true);
+    if(syncing||loading||reordering)return;
+    syncing=true;setFabSyncing(true);controls();
     try{
       status('กำลังบันทึกข้อมูลลง D1...');
       const saved=await storePendingReportDraft();
@@ -150,20 +248,20 @@
     }catch(e){
       console.error('D1 save failed',e);
       status('บันทึก D1 ไม่สำเร็จ · '+(e.message||'กรุณาลองใหม่'),true);
-    }finally{syncing=false;setFabSyncing(false)}
+    }finally{syncing=false;setFabSyncing(false);controls()}
   }
   async function sync(options){
-    if(syncing)return;
+    if(syncing||loading||reordering)return;
     const resume=USE_WORKER && options?.resume===true && Boolean(CVSAdminExpiry.recovery());
     // A resumed expiry job must never save or replay a report draft.
     const currentAccount=account(),local=resume?null:drafts[currentAccount];
-    if(local){
+    if(local&&!USE_WORKER){
       local.items=(local.items||[]).map(item=>({...item,account:currentAccount}));
       local.requestId=local.requestId||makeRequestId();
       drafts[currentAccount]=local;localStorage.setItem(STORE,JSON.stringify(drafts));
     }
     const requestId=local?.requestId||'';
-    syncing=true;setFabSyncing(true);
+    syncing=true;setFabSyncing(true);controls();
     try{
       if(USE_WORKER){
         let draftSaveFailure='';
@@ -237,10 +335,10 @@
         if(partial)status('Sync ยังไม่ครบ · '+(e.message||'เชื่อมต่อ API ไม่ได้')+' · รีเซ็ตใน D1 ตามผลตอบกลับ '+partial.queued+' ร้าน · โปรดตรวจสอบอีกครั้ง',true);
         else status(`Sync ไม่สำเร็จ · ${e.message||'เชื่อมต่อ API ไม่ได้'} · ข้อมูลยังอยู่ในเครื่อง`,true);
       }
-    }finally{syncing=false;setFabSyncing(false)}
+    }finally{syncing=false;setFabSyncing(false);controls()}
   }
   async function importSeed(){if(!confirm(`นำเข้ารายการเดิมทั้งหมดสำหรับ ${account()}?`))return;const frame=document.createElement('iframe');frame.hidden=true;frame.src='Report.html?configSeed=1';document.body.appendChild(frame);await new Promise((resolve,reject)=>{frame.onload=resolve;setTimeout(()=>reject(Error('อ่านรายการเดิมไม่สำเร็จ')),30000)});const seed=frame.contentWindow.__PT_REPORT_CONFIG_SEED;frame.remove();if(!seed)throw Error('ไม่พบรายการเดิม');const layouts=seed.copyLayouts[account()]||[];const positions=new Map();layouts.forEach((g,gi)=>g.ids.forEach((id,si)=>positions.set(id,{category:g.heading,sort:(gi+1)*1000+si})));const applies=s=>account()==='CJ MORE'?(s.accounts||[]).includes('CJ MORE'):!(s.accounts||[]).length||(s.accounts||[]).includes(account());const rows=[];seed.skuItems.filter(applies).forEach((s,i)=>{const p=positions.get(s.id);rows.push({kind:'sku',id:s.id,sort:p?.sort??i+1,active:true,data:{label:s.label,family:s.family,category:p?.category??(s.family==='SME'?'📍SMOOTH E':'📍DENTISTE'),defaultFlag:seed.defaultFlags[s.id]||'',...(account()==='7-ELEVEN'?{pk:PTOrderPkCatalog.resolve(s.id).pk,barcode:PTOrderPkCatalog.resolve(s.id).barcode}:{})}})});seed.summaryTopics.forEach((x,i)=>rows.push({kind:'summary',id:x.id,sort:i+1,active:true,data:{label:x.label}}));seed.promotionMediaItems.forEach((x,i)=>rows.push({kind:'promotion',id:x.id,sort:i+1,active:true,data:{label:x.label}}));for(let i=0;i<rows.length;i++){status(`กำลังนำเข้า ${i+1}/${rows.length}...`);await save(rows[i])}await load();status(`นำเข้ารายการเดิม ${rows.length} รายการแล้ว`)}
-  document.querySelectorAll('[data-kind]').forEach(b=>b.onclick=()=>{if(reordering)return;kind=b.dataset.kind;document.querySelectorAll('[data-kind]').forEach(x=>x.classList.toggle('active',x===b));render()});$('account').onchange=()=>{if(reordering)return;localStorage.setItem(ACCOUNT_STORE,account());load()};$('toolsFab').onclick=()=>setToolsOpen(!$('toolsMenu').classList.contains('open'));function closeToolsOnOutside(event){if(reordering||!$('toolsMenu').classList.contains('open'))return;if($('toolsMenu').contains(event.target)||$('toolsFab').contains(event.target))return;setToolsOpen(false)}document.addEventListener('pointerdown',closeToolsOnOutside);document.addEventListener('click',closeToolsOnOutside);$('toolAdd').onclick=()=>open(null);$('toolReorder').onclick=toggleReorder;$('toolCancel').onclick=cancelReorder;$('update').onclick=()=>drafts[account()]?status('มี draft รอ Sync กรุณา Sync ก่อน',true):load(true);$('sync').onclick=sync;$('toolSave').onclick=()=>{persist();setToolsOpen(false);saveOnly()};$('close').onclick=close;$('modal').onclick=e=>{if(e.target===$('modal'))close()};$('list').addEventListener('pointerdown',startDrag);$('list').addEventListener('change',async e=>{const toggle=e.target.closest('[data-active-toggle]');if(!toggle||reordering)return;const item=items.find(row=>row.kind===kind&&row.id===toggle.dataset.activeToggle);if(!item)return;item.active=toggle.checked;await save(item);render();if(USE_WORKER)await saveOnly()});document.addEventListener('pointermove',moveDrag,{passive:false});document.addEventListener('pointerup',endDrag);document.addEventListener('pointercancel',endDrag);$('list').onclick=async e=>{if(reordering)return;const edit=e.target.dataset.edit,id=e.target.dataset.id;if(edit)return open(items.find(x=>x.id===edit&&x.kind===kind));if(!id)return;const row=visible(),index=row.findIndex(x=>x.id===id),other=row[index+Number(e.target.dataset.move)];if(!other)return;const a=items.find(x=>x.kind===kind&&x.id===id),aOrder=itemOrder(a),otherOrder=itemOrder(other);if(kind==='sku'){a.data.formSort=otherOrder;other.data.formSort=aOrder}else{a.sort=otherOrder;other.sort= aOrder}await Promise.all([save(a),save(other)]);render();if(USE_WORKER)await saveOnly()};$('form').onsubmit=async e=>{e.preventDefault();const item=editing||{account:account(),kind,id:makeId(),active:true};item.sort=kind==='sku'?(item.sort??(Number($('sort').value)||0)):(Number($('sort').value)||0);item.data={...(item.data||{}),label:$('label').value.trim(),family:$('family').value,category:$('category').value.trim(),formSort:kind==='sku'?(Number($('formSort').value)||item.sort):undefined,defaultFlag:$('defaultFlag').value};if(kind==='sku'&&account()==='7-ELEVEN'){const pk=PTOrderPkCatalog.positiveInt($('pk').value);if(!pk){status('PK ต้องเป็นจำนวนเต็มตั้งแต่ 1 ถึง 9999',true);return;}item.data.pk=pk;item.data.barcode=$('barcode').value.trim();}await save(item);close();render();if(USE_WORKER)await saveOnly()};$('remove').onclick=()=>{if(!editing||!confirm('ลบรายการนี้?'))return;items=items.filter(x=>!(x.kind===editing.kind&&x.id===editing.id));persist();close();render();if(USE_WORKER)saveOnly()};load().finally(()=>{
+  document.querySelectorAll('[data-kind]').forEach(b=>b.onclick=()=>{if(reordering)return;kind=b.dataset.kind;document.querySelectorAll('[data-kind]').forEach(x=>x.classList.toggle('active',x===b));render()});$('account').onchange=()=>{if(reordering||syncing||loading)return;localStorage.setItem(ACCOUNT_STORE,account());load()};$('toolsFab').onclick=()=>setToolsOpen(!$('toolsMenu').classList.contains('open'));function closeToolsOnOutside(event){if(reordering||!$('toolsMenu').classList.contains('open'))return;if($('toolsMenu').contains(event.target)||$('toolsFab').contains(event.target))return;setToolsOpen(false)}document.addEventListener('pointerdown',closeToolsOnOutside);document.addEventListener('click',closeToolsOnOutside);$('toolAdd').onclick=()=>open(null);$('toolReorder').onclick=toggleReorder;$('toolCancel').onclick=cancelReorder;$('update').onclick=()=>drafts[account()]?status('มี draft รอ Sync กรุณา Sync ก่อน',true):load(true);$('sync').onclick=sync;$('toolSave').onclick=()=>{if(syncing||loading||reordering)return;setToolsOpen(false);saveOnly()};$('discardDraft').onclick=()=>{if(syncing||loading||reordering||!drafts[account()])return;if(!confirm('ล้างเฉพาะ Draft ในเครื่อง? ข้อมูลที่บันทึกใน D1 แล้วจะไม่ถูกลบ'))return;delete drafts[account()];saveDraftStorage();load(true)};$('close').onclick=close;$('modal').onclick=e=>{if(e.target===$('modal'))close()};$('list').addEventListener('pointerdown',startDrag);$('list').addEventListener('change',async e=>{const toggle=e.target.closest('[data-active-toggle]');if(!toggle||reordering||!canEdit())return;const item=items.find(row=>row.kind===kind&&row.id===toggle.dataset.activeToggle);if(!item)return;item.active=toggle.checked;await save(item);render();if(USE_WORKER)await saveOnly()});document.addEventListener('pointermove',moveDrag,{passive:false});document.addEventListener('pointerup',endDrag);document.addEventListener('pointercancel',endDrag);$('list').onclick=async e=>{if(reordering||!canEdit())return;const edit=e.target.dataset.edit,id=e.target.dataset.id;if(edit)return open(items.find(x=>x.id===edit&&x.kind===kind));if(!id)return;const row=visible(),index=row.findIndex(x=>x.id===id),other=row[index+Number(e.target.dataset.move)];if(!other)return;const a=items.find(x=>x.kind===kind&&x.id===id),aOrder=itemOrder(a),otherOrder=itemOrder(other);if(kind==='sku'){a.data.formSort=otherOrder;other.data.formSort=aOrder}else{a.sort=otherOrder;other.sort= aOrder}const changedAt=new Date().toISOString();a.updatedAt=changedAt;other.updatedAt=changedAt;persist();render();if(USE_WORKER)await saveOnly()};$('form').onsubmit=async e=>{e.preventDefault();if(!canEdit())return;const item=editing||{account:account(),kind,id:makeId(),active:true};item.sort=kind==='sku'?(item.sort??(Number($('sort').value)||0)):(Number($('sort').value)||0);item.data={...(item.data||{}),label:$('label').value.trim(),family:$('family').value,category:$('category').value.trim(),formSort:kind==='sku'?(Number($('formSort').value)||item.sort):undefined,defaultFlag:$('defaultFlag').value};if(kind==='sku'&&account()==='7-ELEVEN'){const pk=PTOrderPkCatalog.positiveInt($('pk').value);if(!pk){status('PK ต้องเป็นจำนวนเต็มตั้งแต่ 1 ถึง 9999',true);return;}item.data.pk=pk;item.data.barcode=$('barcode').value.trim();}await save(item);close();render();if(USE_WORKER)await saveOnly()};$('remove').onclick=()=>{if(!canEdit()||!editing)return;if(USE_WORKER&&items.length===1){status('รายการสุดท้ายให้ปิดใช้งานแทนการลบ เพื่อไม่ให้ Config กลับเป็นค่าเริ่มต้น',true);close();return;}if(!confirm('ลบรายการนี้?'))return;items=items.filter(x=>!(x.kind===editing.kind&&x.id===editing.id));persist();close();render();if(USE_WORKER)saveOnly()};load().finally(()=>{
     if(USE_WORKER){
       refreshSyncHistory();
       if(CVSAdminExpiry.recovery() && performance.getEntriesByType('navigation')[0]?.type==='reload')sync({resume:true});

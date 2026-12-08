@@ -118,6 +118,43 @@ try{
  // Direct transaction failure must restore the previous draft, not report success.
  await page.evaluate(()=>{const w=getReportWin();const r=REPORT_OPEN_REQUEST_ID+1;try{w.__PT_APPLY_PREFILL({placeId:'B',sheetName:'TEAM-A',reportToken:REPORT_SESSION.token,prefillRequestId:r,account:'NOT AN ACCOUNT',branchCode:'2',branchName:'B',noted:{note:'bad'},reportConfig:config});throw new Error('should fail')}catch(e){if(e.message==='should fail')throw e}});
  assert.equal(await value('note'),'rollback draft');assert.equal(await value('reportDate'),'2026-11-30');cases++;
+
+ // Config changes: exact ID intersection, regardless of label/order.
+ await page.evaluate(()=>{
+   closeReport();
+   configOK=true;remoteOK=true;
+   const noted={note:'fixture unchanged',skuChecks:{sku1:true,sku2:true,retiredSku:true},orderQuantities:{sku1:6,sku2:9,retiredSku:3},summarySelections:{summary1:true,retiredSummary:true},promotionMediaSelections:{promo1:true,promo2:true,retiredPromo:true}};
+   A={...A,noted:JSON.stringify(noted)};localPlaces=[A,B];remotePlaces=[A,B];
+   config={ok:true,version:3,items:[
+    {kind:'sku',id:'newSku',active:true,sort:1,data:{label:'SKU 1',pk:3}},
+    {kind:'sku',id:'sku1',active:true,sort:2,data:{label:'Replacement product',pk:3,barcode:'1234567890123'}},
+    {kind:'sku',id:'sku2',active:false,sort:3,data:{label:'Disabled product',pk:3}},
+    {kind:'summary',id:'newSummary',active:true,sort:1,data:{label:'Summary 1'}},
+    {kind:'summary',id:'summary1',active:true,sort:2,data:{label:'Replacement summary'}},
+    {kind:'promotion',id:'newPromo',active:true,sort:1,data:{label:'Promo 1'}},
+    {kind:'promotion',id:'promo1',active:true,sort:2,data:{label:'Replacement promotion'}},
+    {kind:'promotion',id:'promo2',active:false,sort:3,data:{label:'Disabled promotion'}}
+   ]};
+   openReport(A);
+ });
+ await page.waitForFunction(()=>REPORT_PREFILL_ACKED&&!$('repRefresh').disabled);
+ for(const sel of [sku1+' [data-role="check"]',sku1+' [data-role="order-check"]','[data-summary-id="summary1"]','[data-promotion-media-id="promo1"]'])await check(sel,true);
+ assert.equal(await f.locator(sku1).getAttribute('data-order-quantity'),'6');
+ for(const sel of ['[data-sku-id="newSku"] [data-role="check"]','[data-sku-id="newSku"] [data-role="order-check"]','[data-summary-id="newSummary"]','[data-promotion-media-id="newPromo"]'])await check(sel,false);
+ for(const sel of [sku2,'[data-sku-id="retiredSku"]','[data-summary-id="retiredSummary"]','[data-promotion-media-id="retiredPromo"]','[data-promotion-media-id="promo2"]'])assert.equal(await f.locator(sel).count(),0,sel);
+ assert.equal(await value('note'),'fixture unchanged');cases++;
+ console.log('Config intersection PASS: rename/replacement under same ID inherits old data; same label new ID remains unchecked; removed/disabled excluded.');
+ await page.evaluate(()=>{config={ok:true,version:4,items:config.items.map(x=>({...x,active:false}))}});
+ await refresh();
+ assert.equal(await f.locator('[data-sku-id]').count(),0);
+ assert.equal(await f.locator('[data-summary-id]').count(),0);
+ assert.equal(await f.locator('[data-promotion-media-id]').count(),0);
+ cases++;
+ await page.evaluate(()=>{config={ok:true,version:5,items:[]}});
+ await refresh();
+ const counts=await page.evaluate(()=>{const d=getReportDoc();return [d.querySelectorAll('[data-sku-id]').length,d.querySelectorAll('[data-summary-id]').length,d.querySelectorAll('[data-promotion-media-id]').length]});
+ assert.ok(counts.some(n=>n>0),'empty config falls back to builtins');
+ console.log('Empty config fallback detected:',JSON.stringify(counts));cases++;
  assert.deepEqual(errors,[]);
  console.log('Report refresh browser regression PASS: '+cases+' scenarios');
 }finally{await browser.close();server.close();}
