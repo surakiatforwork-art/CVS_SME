@@ -1,0 +1,17 @@
+# CVS Phase 3B — Startup, cache integrity and lifecycle
+Date: 2026-12-08. Parallel implementation in both CVS web repositories.
+Baseline PHANToM 23eb770; SME 8df2148. Rollback tag before-frontend-phase3b-20261208.
+## Changes
+- Defer Leaflet 1.9.4 JS; start store/list loading independently. Map and navigation wait for the existing dependency; no new CDN or tile provider.
+- Keep current populated same-sheet PLACES visible during explicit refresh instead of reapplying potentially older local cache. Initial/empty-sheet cache fallback remains. Every refresh still calls the original store GET. Compare complete serialized payload before writing cache; do not use revision as equality test. Cache ts now indicates last changed cached content, not last successful poll. The existing cache envelope/key and quota-recovery behavior remain.
+- Clear prior sheet display, route and markers before switching, preserve saved per-sheet route filter. Guard delayed load results by sheet and sequence, and guard visit/reset confirmation by the originally selected sheet. No change to visit reset backend or outbox precedence.
+- The browser backend client rejects team-mismatched and older store reads; accepted GET tickets are per team, successful field mutations and resets fence previous reads. Keep original API paths, CAS versions, auth and request payloads. No new polling.
+- Reuse unchanged route option and counter DOM; retain Phase 2 list/marker reuse.
+- Cancel stale GPS animation when snapping or leaving map, skip animation for hidden map, clear watch on error and ignore callbacks from stopped watchers. Retain accuracy, cadence, movement thresholds, and routing. No extra location requests.
+- Reuse Report iframe, release completed/stale load callback and wait for actual child readiness on reopen. Keep Prefill algorithm, Item IDs, config checks, date lock, history and save payloads.
+## Verification
+Synthetic full-page Chromium fixture with real main HTML, Leaflet, appearance, Report iframe, browser backend client; all network intercepted. 191 stores, second uncached sheet with same IDs, deliberate read failures/delays, exact same revision different content, stale response/version, local outbox overlays, route/stat nodes, GPS stop/error callbacks, reset sheet change and report load race. Confirmed list can show 191 stores while deferred Leaflet is held; map initializes after release. No production mutations; fixture blocks write endpoints.
+Lifecycle test after warmup: 25 combined map/report cycles + 40 map-only + 40 report-only. Final run PHANToM JS heap used after GC 4692/4969/4965/4996 KiB, documents 5/5/5/5, nodes 1802/1805/1797/1797, listeners 238/250/218/218. SME 4689/4966/4964/4995 KiB, same document/node/listener counts. Not a proof of no memory leak or whole-device RAM savings; real mobile long-session and network latency unmeasured.
+Both repositories passed all 12 prior frontend test files plus the new full-page test (26 total). Report refresh remains 13 cases per project. Tests use local fixture data, not live stores. No Worker/D1/Sheets migrations/deployments, no admin changes.
+## Decisions and limits
+No Rust WASM or Web Worker integration: prior warm benchmark gains on real-scale arithmetic too small versus added complexity; no new measured reason to change it. No cache TTL extension, report config publication or backend schedule changes. Full catalog GET/prefill checks retained. All-day mobile profile and real startup speed still need field validation.

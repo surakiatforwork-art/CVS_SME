@@ -10,6 +10,8 @@
     var getAuthorization = options.getAuthorization;
     var versions = Object.create(null);
     var configVersions = Object.create(null);
+    var storeReadSequence = 0;
+    var acceptedStoreSequence = Object.create(null);
 
     function workerReady(){
       return options.mode === 'worker' && workerUrl && typeof getAuthorization === 'function';
@@ -62,6 +64,7 @@
     }
 
     function rememberVersion(teamId, storeId, field, version){
+      acceptedStoreSequence[String(teamId || '')] = ++storeReadSequence;
       var key = storeKey(teamId, storeId);
       versions[key] = versions[key] || {};
       versions[key][field] = String(version || '');
@@ -77,9 +80,14 @@
     }
 
     async function workerPlaces(sheetName){
-      var teamId = encodeURIComponent(String(sheetName || ''));
+      var key = String(sheetName || ''), ticket = ++storeReadSequence;
+      var teamId = encodeURIComponent(key);
       var result = await request('/v1/teams/' + teamId + '/stores', { method:'GET' });
-      rememberVersions(result.teamId, result.stores || []);
+      if(String(result.teamId || '') !== key) throw new Error('Store response team mismatch');
+      // A delayed GET cannot replace versions learned from a newer GET or confirmed write.
+      if(ticket <= (acceptedStoreSequence[key] || 0))throw new Error('Stale store response; retry with current data');
+      acceptedStoreSequence[key] = ticket;
+      rememberVersions(key, result.stores || []);
       return {
         ok:true,
         schemaVersion:result.schemaVersion || 3,
@@ -141,9 +149,11 @@
         rememberVersion(sheetName, id, 'visit', result.visitVersion);
         return result;
       },
-      resetVisits:function(sheetName, requestId){
+      resetVisits:async function(sheetName, requestId){
         if(!workerReady()) return legacy.resetVisits(sheetName, requestId);
-        return workerMutation('/v1/teams/' + encodeURIComponent(sheetName) + '/visits/reset', 'POST', {}, requestId);
+        var result = await workerMutation('/v1/teams/' + encodeURIComponent(sheetName) + '/visits/reset', 'POST', {}, requestId);
+        acceptedStoreSequence[String(sheetName || '')] = ++storeReadSequence;
+        return result;
       },
       saveNoted:async function(id, noted, sheetName, requestId){
         if(!workerReady()) return legacy.saveNoted(id, noted, sheetName, requestId);

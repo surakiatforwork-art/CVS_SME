@@ -8,7 +8,13 @@
   <title>GBKK Tracker</title>
 
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
-  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    // Resolve once the deferred Leaflet dependency has executed (or failed).
+    var leafletReady_ = new Promise(function(resolve){
+      document.addEventListener('DOMContentLoaded',function(){resolve(!!window.L);},{once:true});
+    });
+  </script>
 
   <style>
     :root{
@@ -2570,7 +2576,24 @@
   }
 
   function setSelectedSheet_(name, persist){
-    CURRENT_SHEET = String(name || '').trim();
+    var nextSheet=String(name || '').trim();
+    if(nextSheet!==String(CURRENT_SHEET||'')){
+      clearWebRoute_();
+      if($('repOverlay').classList.contains('show'))closeReport();
+      if($('routeEditOverlay').classList.contains('show'))closeRouteEditor();
+      if($('locationEditOverlay').classList.contains('show'))closeLocationEditor();
+      ++PLACES_LOAD_SEQ_;
+      PLACES=[];META={total:0,visited:0,remaining:0,rev:null};
+      $('meta').textContent='รวม: — | ไปแล้ว: —';
+      renderMap._previous=null;renderList._previous=null;
+      if(placesLayer)placesLayer.clearLayers();
+      markerById.clear();
+      $('routeFilter').innerHTML='<option value="">ทุก Route</option>';
+      ROUTE_FILTER_SHEET='';
+      renderRouteList_();
+      showLoading();
+    }
+    CURRENT_SHEET = nextSheet;
     if(persist){
       try{ localStorage.setItem(SELECTED_SHEET_KEY, CURRENT_SHEET); }catch(e){}
     }
@@ -2600,6 +2623,7 @@
     }
 
     closeSheetDrop_();
+    if(routeEditSaving||locationEditSaving){showToast('กรุณารอให้บันทึกข้อมูลเสร็จ');return;}
     PENDING.clear();
     setSelectedSheet_(name, true);
     loadPlaces({ force:true });
@@ -2859,6 +2883,7 @@
   // Keep manual refresh single-flight so repeated taps cannot stack API/GPS work.
   var REFRESH_PROMISE = null;
   var AUTO_REFRESH_PROMISE = null;
+  var PLACES_LOAD_SEQ_ = 0;
 
   function routeSummaryPlaces_(){
     var route = $('routeFilter') ? String($('routeFilter').value || '') : '';
@@ -2873,9 +2898,11 @@
     var total = summaryPlaces.length;
     var visited = summaryPlaces.filter(function(place){ return !!(place && place.visited); }).length;
     var remaining = Math.max(0, total - visited);
-    $('titleStats').textContent =
-      'ทั้งหมด ' + total + ' | เหลือ ' + remaining + ' | ไปแล้ว ' + visited;
-    $('badgeText').textContent = (META.total ? ('เหลือ ' + META.remaining + '/' + META.total) : 'กำลังโหลด…');
+    var title=$('titleStats'),text='ทั้งหมด ' + total + ' | เหลือ ' + remaining + ' | ไปแล้ว ' + visited;
+    var totalCell=title.querySelector('[data-stat="total"] b'),remainingCell=title.querySelector('[data-stat="remaining"] b'),visitedCell=title.querySelector('[data-stat="visited"] b');
+    if(!(totalCell&&remainingCell&&visitedCell&&totalCell.textContent===String(total)&&remainingCell.textContent===String(remaining)&&visitedCell.textContent===String(visited)) && title.textContent!==text)title.textContent=text;
+    var badge=$('badgeText'),badgeValue=(META.total ? ('เหลือ ' + META.remaining + '/' + META.total) : 'กำลังโหลด…');
+    if(badge.textContent!==badgeValue)badge.textContent=badgeValue;
   }
 
   var map = null;
@@ -2889,6 +2916,7 @@
   var currentLatLng = null;
   var meIcon = null;
   var gpsWatchId = null;
+  var gpsWatchGeneration_=0;
   var gpsMarkerAnimation = null;
   var lastRealtimeRenderAt = 0;
   var routeLayer = null;
@@ -2987,7 +3015,7 @@
 
   function animateCurrentMarker_(lat, lng){
     if(!currentMarker) return;
-    if(gpsMarkerAnimation){ cancelAnimationFrame(gpsMarkerAnimation); gpsMarkerAnimation = null; }
+    if(gpsMarkerAnimation!==null){ cancelAnimationFrame(gpsMarkerAnimation); gpsMarkerAnimation = null; }
     var start = currentMarker.getLatLng();
     var distance = haversineKm(start, {lat:lat, lng:lng}) * 1000;
     var duration = Math.min(1200, Math.max(420, distance * 32));
@@ -3007,7 +3035,13 @@
     if(!map) return;
 
     if(currentMarker){
-      try{ animate ? animateCurrentMarker_(lat, lng) : currentMarker.setLatLng([lat,lng]); }catch(e){}
+      try{
+        if(animate && document.visibilityState!=='hidden' && $('pageMap').classList.contains('active'))animateCurrentMarker_(lat,lng);
+        else{
+          if(gpsMarkerAnimation!==null){cancelAnimationFrame(gpsMarkerAnimation);gpsMarkerAnimation=null;}
+          currentMarker.setLatLng([lat,lng]);
+        }
+      }catch(e){}
       return;
     }
 
@@ -3086,11 +3120,15 @@
     });
   }
 
-  function showPlaceOnMap_(place){
+  async function showPlaceOnMap_(place){
+    var sheetAtCall=CURRENT_SHEET;
+    if(!window.L && !await leafletReady_)return false;
+    if(sheetAtCall!==CURRENT_SHEET)return false;
     if(location.hash !== '#map') location.hash = '#map';
     else setPage('map');
     return new Promise(function(resolve){
       setTimeout(function(){
+        if(sheetAtCall!==CURRENT_SHEET){resolve(false);return;}
         if(map) try{ map.invalidateSize(); }catch(e){}
         if(map && hasLatLng_(place) && MAP_VIEWPORT_MARKERS.enabled){
           try{
@@ -3104,7 +3142,7 @@
             marker.openPopup();
           }catch(e){}
         }
-        resolve();
+        resolve(!!map);
       }, 120);
     });
   }
@@ -3175,7 +3213,8 @@
       openMaps(place);
       return;
     }
-    await showPlaceOnMap_(place);
+    var sheetAtCall=CURRENT_SHEET;
+    if(!await showPlaceOnMap_(place) || sheetAtCall!==CURRENT_SHEET)return;
     if(!currentLatLng){
       showToast('กำลังหาตำแหน่ง GPS ก่อนคำนวณเส้นทาง');
       requestGPS();
@@ -3431,12 +3470,17 @@
       ? current
       : savedRouteFilter_(activeSheet);
     var routes = [];
-    var seen = {};
+    var seen = new Set();
     PLACES.forEach(function(p){
       var route = String((p && p.route) || '').trim();
-      if(route && !seen[route]){ seen[route] = true; routes.push(route); }
+      if(route && !seen.has(route)){ seen.add(route); routes.push(route); }
     });
     routes.sort(function(a,b){ return a.localeCompare(b, 'th', { numeric:true }); });
+    var wanted=routes.indexOf(requestedRoute)!==-1?requestedRoute:'';
+    if(ROUTE_FILTER_SHEET===activeSheet && current===wanted &&
+       select.options.length===routes.length+1 &&
+       select.options[0].value==='' && select.options[0].textContent==='ทุก Route' &&
+       routes.every(function(route,i){return select.options[i+1].value===route && select.options[i+1].textContent==='Route '+route;}))return;
     select.innerHTML = '<option value="">ทุก Route</option>' + routes.map(function(route){
       return '<option value="' + escapeHtml(route) + '">Route ' + escapeHtml(route) + '</option>';
     }).join('');
@@ -3448,7 +3492,8 @@
 
   function renderHeader(){
     renderTopStats();
-    $('meta').textContent = 'รวม: ' + META.total + ' | ไปแล้ว: ' + META.visited;
+    var meta=$('meta'),text='รวม: ' + META.total + ' | ไปแล้ว: ' + META.visited;
+    if(meta.textContent!==text)meta.textContent=text;
   }
 
   function showLoading(){
@@ -3898,6 +3943,7 @@
 
     function afterFrameReady(){
       if(!reportRequestCurrent_(openRequestId, session)) return;
+      frame.onload=null;
       REPORT_FRAME_READY = true;
       tryTrimReportUI();
       patchReportEmbedStorageOnce();
@@ -3913,21 +3959,21 @@
       REPORT_COPY_HOOKED = false;
       REPORT_PREFILL_ACKED = false;
 
-      frame.onload = function(){ afterFrameReady(); };
+      frame.onload = afterFrameReady;
 
       var bust = targetAbs + (targetAbs.indexOf('?')>=0 ? '&' : '?') + 't=' + Date.now();
       frame.src = bust;
     }else{
-      try{
-        var d0 = getReportDoc();
-        if(d0 && d0.body) REPORT_FRAME_READY = true;
-      }catch(e){}
-      afterFrameReady();
+      var ready=false;
+      try{var w=getReportWin();ready=!!(w && typeof w.__PT_APPLY_PREFILL==='function');}catch(e){}
+      if(ready)afterFrameReady();
+      else frame.onload=afterFrameReady;
     }
   }
 
   function closeReport(){
     ++REPORT_OPEN_REQUEST_ID;
+    $('repFrame').onload=null;
     $('repRefresh').disabled = false;
     $('repFrame').inert = true;
     $('repOverlay').setAttribute('aria-busy', 'false');
@@ -4570,7 +4616,13 @@
   function cacheWrite_(payload, sheetName){
     var key = cacheKey_(sheetName);
     try{
-      setLocalStorageRecover_(key, JSON.stringify({ ts: Date.now(), payload: payload }), [key]);
+      var json=JSON.stringify(payload);
+      // Compare the exact serialized payload, never revision alone. Read storage each
+      // time so writes/removals in another tab and quota eviction cannot be hidden.
+      var existing=localStorage.getItem(key);
+      var prefix=existing && existing.match(/^\{"ts":\d+,"payload":/);
+      if(prefix && existing.slice(prefix[0].length)===json+'}')return;
+      setLocalStorageRecover_(key, '{"ts":'+Date.now()+',"payload":'+json+'}', [key]);
     }catch(e){}
   }
 
@@ -5051,12 +5103,12 @@
 
   async function doLoadPlaces_(opts){
     opts = opts || {};
-    var forceSpinner = !!opts.force;
     var silent = !!opts.silent;
+    var loadSeq=++PLACES_LOAD_SEQ_;
     var sheetAtCall = CURRENT_SHEET || '';
     var usedCache = false;
 
-    if(forceSpinner || (!PLACES || PLACES.length === 0)){
+    if(!PLACES || PLACES.length === 0){
       usedCache = renderFromCacheIfAny_(sheetAtCall);
       if(!usedCache) showLoading();
       else if(!silent) $('badgeText').textContent = 'กำลังอัปเดท…';
@@ -5066,7 +5118,7 @@
 
     try{
       var res = await apiGetPlaces(sheetAtCall);
-      if(sheetAtCall !== (CURRENT_SHEET || '')) return false;
+      if(loadSeq!==PLACES_LOAD_SEQ_ || sheetAtCall !== (CURRENT_SHEET || '')) return false;
 
       if(!res || !res.ok){
         console.error('getPlaces failed:', res);
@@ -5100,7 +5152,7 @@
       if(map) renderMap();
       return true;
     }catch(err){
-      if(sheetAtCall !== (CURRENT_SHEET || '')) return false;
+      if(loadSeq!==PLACES_LOAD_SEQ_ || sheetAtCall !== (CURRENT_SHEET || '')) return false;
       console.error(err);
       if(usedCache || (PLACES && PLACES.length)){
         $('badgeText').textContent = 'ใช้ข้อมูลที่บันทึกไว้';
@@ -5212,6 +5264,7 @@
 
   async function confirmAndMarkVisited(place){
     if(!place || place.visited) return;
+    var sheetAtCall=CURRENT_SHEET;
 
     var ok = await openModal({
       title:'ยืนยันว่าไปแล้ว',
@@ -5220,7 +5273,7 @@
       cancelText:'ยกเลิก',
       danger:false
     });
-    if(!ok) return;
+    if(!ok || sheetAtCall!==CURRENT_SHEET) return;
 
     var snap = applyOptimisticVisited_(place.id);
     if(!snap){
@@ -5391,10 +5444,13 @@
   }
 
   function stopRealtimeGPS_(){
+    ++gpsWatchGeneration_;
     if(gpsWatchId !== null && navigator.geolocation){
       try{ navigator.geolocation.clearWatch(gpsWatchId); }catch(e){}
     }
     gpsWatchId = null;
+    if(gpsMarkerAnimation!==null){cancelAnimationFrame(gpsMarkerAnimation);gpsMarkerAnimation=null;}
+    if(currentMarker&&currentLatLng)try{currentMarker.setLatLng([currentLatLng.lat,currentLatLng.lng]);}catch(e){}
   }
 
   function startRealtimeGPS_(){
@@ -5404,11 +5460,13 @@
     }
     if(gpsWatchId !== null){ $('gpsFabStatus').textContent = 'GPS: ติดตามอยู่'; return; }
     $('gpsFabStatus').textContent = 'กำลังเริ่มติดตาม GPS…';
+    var generation=++gpsWatchGeneration_;
     gpsWatchId = navigator.geolocation.watchPosition(function(pos){
-      applyGpsPosition_(pos, true);
+      if(generation===gpsWatchGeneration_)applyGpsPosition_(pos, true);
     }, function(err){
+      if(generation!==gpsWatchGeneration_)return;
       console.warn(err);
-      gpsWatchId = null;
+      stopRealtimeGPS_();
       $('gpsFabStatus').textContent = 'GPS: ปฏิเสธ/ผิดพลาด';
     }, { enableHighAccuracy:true, timeout:15000, maximumAge:3000 });
   }
@@ -5438,6 +5496,7 @@
   }
 
   async function onResetAll(){
+    var sheetAtCall = CURRENT_SHEET || '';
     var ok = await openModal({
       title:'ยืนยันล้างทั้งหมด',
       body:'ต้องการล้าง visited ทั้งหมดในชีทใช่ไหม?\n(รายการจะกลับมาแสดงใหม่ทั้งหมด)',
@@ -5445,11 +5504,9 @@
       cancelText:'ยกเลิก',
       danger:true
     });
-    if(!ok) return;
+    if(!ok || sheetAtCall!==(CURRENT_SHEET||'')) return;
 
     showToast('กำลังล้าง…');
-
-    var sheetAtCall = CURRENT_SHEET || '';
 
     try{
       var resetRequestId = outboxRequestId_('reset');
@@ -5461,9 +5518,10 @@
         return;
       }
 
-      PENDING.clear();
       clearVisitOutboxForSheet_(sheetAtCall);
       cacheRemove_(sheetAtCall);
+      if(sheetAtCall!==(CURRENT_SHEET||''))return;
+      PENDING.clear();
 
       showToast('ล้างแล้ว ✅');
       $('q').value = '';
@@ -5514,11 +5572,24 @@
 
     $('tabList').classList.toggle('active', !isMap);
     $('tabMap').classList.toggle('active', isMap);
+    if(!isMap && gpsMarkerAnimation!==null){
+      cancelAnimationFrame(gpsMarkerAnimation);gpsMarkerAnimation=null;
+      if(currentMarker&&currentLatLng)try{currentMarker.setLatLng([currentLatLng.lat,currentLatLng.lng]);}catch(e){}
+    }
     if(!isMap && gpsListDeferred_)renderList();
     if(isMap){
+      if(!window.L){
+        leafletReady_.then(function(ready){
+          if(!$('pageMap').classList.contains('active'))return;
+          if(ready)setPage('map');
+          else showToast('แผนที่โหลดไม่สำเร็จ');
+        });
+        return;
+      }
       initMap();
       refreshAfterAdminExpiry_();
       setTimeout(function(){
+        if(!$('pageMap').classList.contains('active'))return;
         try{ map.invalidateSize(); }catch(e){}
         renderMap();
       }, 60);
