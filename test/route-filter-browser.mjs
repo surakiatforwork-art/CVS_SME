@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createServer} from 'node:http';
+import {createRequire} from 'node:module';
+import {resolve,dirname,join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
+const require=createRequire(import.meta.url);
+const {chromium}=require(process.env.PLAYWRIGHT_PATH||'playwright');
+const index=readFileSync(join(root,'index.html'),'utf8').replace(/\r\n/g,'\n');
+const section=(a,b)=>{const i=index.indexOf(a),j=index.indexOf(b,i);assert.ok(i>=0&&j>i,a);return index.slice(i,j);};
+const fixture='<!doctype html><html lang="th" data-cvs-view="main"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script src="/Tools/cvs-appearance.js"></script>'+section('<style>','</style>')+'</style><link rel="stylesheet" href="/Tools/cvs-appearance.css"></head><body>'+section('<header>','</header>')+'</header>'+section('<main>','</main>')+'</main>'+section('<nav class="bottom-tabs"','</nav>')+'</nav><script>'+
+ 'var $=id=>document.getElementById(id); var CURRENT_SHEET="S1", ROUTE_FILTER_SHEET="", ROUTE_FILTER_SETTINGS_KEY="PT_GBKK_ROUTE_FILTER_V1";'+
+ 'var PLACES=Array.from({length:12},(_,i)=>({id:String(i+1),name:"Store "+(i+1),route:String(i+1),visited:i%2===0})); PLACES.push({id:"13",name:"Unassigned",route:"",visited:false}); var META={total:13,remaining:7,visited:6}; var currentLatLng=null; var changes=0;'+
+ 'function closeSheetDrop_(){} function closeSortDrop_(){}'+
+ section('  function escapeHtml(s){','  function getTodayYMD(){')+
+ section('  var ROUTE_FILTER_DRAFT = null;','  function cacheKey_(')+
+ section('  function selectedRouteValues_(){','  var map = null;')+
+ section('  function filteredPlaces(includeVisited){','  function renderHeader(){')+
+ 'if(!localStorage.getItem(ROUTE_FILTER_SETTINGS_KEY))localStorage.setItem(ROUTE_FILTER_SETTINGS_KEY,JSON.stringify({S1:"3",S2:["2","4"]})); renderRouteFilter_(); renderTopStats(); $('+"'routeFilter'"+').addEventListener("change",()=>{changes++;renderTopStats();});'+
+ 'window.layout=()=>{document.body.classList.add("map-open"); document.getElementById("pageMap").classList.add("active"); document.getElementById("pageList").classList.remove("active"); document.documentElement.style.setProperty("--hdrH",document.querySelector("header").offsetHeight+"px");document.documentElement.style.setProperty("--tabsH",document.querySelector(".bottom-tabs").offsetHeight+"px");};layout();'+
+ 'window.state=()=>({applied:selectedRouteValues_(),draft:ROUTE_FILTER_DRAFT,changes,all:routeSummaryPlaces_().map(p=>p.id),list:filteredPlaces(false).map(p=>p.id),map:filteredPlaces(true).map(p=>p.id),saved:JSON.parse(localStorage.getItem(ROUTE_FILTER_SETTINGS_KEY))});'+
+ 'window.switchSheet=s=>{closeRouteDrop_();CURRENT_SHEET=s;ROUTE_FILTER_SHEET="";renderRouteFilter_();};'+
+ 'window.addEventListener("keydown",e=>{if(e.key==="Escape"&&routeDropIsOpen_())closeRouteDrop_();});'+
+ '</script></body></html>';
+const server=createServer((req,res)=>{const path=new URL(req.url,'http://localhost').pathname;
+ if(path==='/'){res.setHeader('content-type','text/html; charset=utf-8');res.end(fixture);return;}
+ if(!['/Tools/cvs-appearance.css','/Tools/cvs-appearance.js'].includes(path)){res.writeHead(404);res.end();return;}
+ res.setHeader('content-type',path.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8');res.end(readFileSync(join(root,path.slice(1))));});
+await new Promise(r=>server.listen(0,'127.0.0.1',r));
+const browser=await chromium.launch({headless:true});
+const origin='http://127.0.0.1:'+server.address().port;
+let checks=0;
+try{
+ const page=await browser.newPage({viewport:{width:390,height:844}});
+ const errors=[];page.on('pageerror',e=>errors.push(String(e)));
+ await page.route('**/*',r=>r.request().url().startsWith(origin)?r.continue():r.abort());
+ await page.goto(origin);
+ const state=()=>page.evaluate(()=>window.state());
+ const clickRoute=async n=>page.locator('#routeList input[value="'+n+'"]').click();
+ const open=()=>page.locator('#routeBtn').click();
+ assert.deepEqual((await state()).applied,['3']);
+ await open(); await clickRoute(5); await clickRoute(6);
+ assert.deepEqual((await state()).applied,['3']);assert.equal((await state()).changes,0);assert.deepEqual((await state()).draft,['3','5','6']);
+ await page.locator('#routeApply').click();
+ let s=await state();assert.deepEqual(s.applied,['3','5','6']);assert.deepEqual(s.map,['3','5','6']);assert.deepEqual(s.list,['6']);assert.equal(s.changes,1);assert.deepEqual(s.saved.S1,['3','5','6']);assert.deepEqual(s.saved.S2,['2','4']);checks++;
+ await open();await clickRoute(3);await page.locator('#routeBtn').click();assert.deepEqual((await state()).applied,['3','5','6']);
+ await open();assert.deepEqual((await state()).draft,['3','5','6']);await clickRoute(7);await page.locator('#q').click();assert.deepEqual((await state()).applied,['3','5','6']);checks++;
+ await open();await page.locator('#routeClear').click();assert.equal((await state()).changes,1);assert.deepEqual((await state()).draft,[]);await page.locator('#routeApply').click();s=await state();assert.equal(s.map.length,13);assert.equal(s.list.length,7);assert.equal(s.changes,2);assert.deepEqual(s.saved.S1,[]);checks++;
+ await page.evaluate(()=>switchSheet('S2'));assert.deepEqual((await state()).applied,['2','4']);await open();await clickRoute(6);await page.evaluate(()=>switchSheet('S1'));assert.equal(await page.locator('#routeDrop').isVisible(),false);assert.deepEqual((await state()).applied,[]);checks++;
+ await open();await clickRoute(2);await clickRoute(4);await page.locator('#routeApply').click();
+ await page.evaluate(()=>{PLACES=PLACES.filter(p=>p.route!=='2');renderRouteFilter_();});assert.deepEqual((await state()).applied,['4']);checks++;
+ await page.evaluate(()=>{$('q').value='Store 4';});assert.deepEqual((await state()).map,['4']);await page.evaluate(()=>{$('q').value='Unassigned';});assert.deepEqual((await state()).map,[]);await page.evaluate(()=>{$('q').value='';});checks++;
+ for(const style of ['native','glass','classic']){
+  for(const mode of ['light','dark']){
+   await page.evaluate(([s,m])=>{document.documentElement.setAttribute('data-cvs-style',s);CVSAppearance.setMode(m);},[style,mode]);
+   for(const [width,height] of [[320,568],[360,800],[390,844],[430,932],[720,960],[1280,800]]){
+    await page.setViewportSize({width,height});await page.evaluate(()=>layout());
+    const geometry=()=>page.evaluate(()=>{const h=document.querySelector('header').getBoundingClientRect(),d=$('routeDrop').getBoundingClientRect(),a=$('routeApply').getBoundingClientRect(),t=document.querySelector('.bottom-tabs').getBoundingClientRect(),g=$('routeList').getBoundingClientRect();return {header:h.height,drop:d.toJSON(),apply:a.toJSON(),tabs:t.top,grid:g.toJSON(),cols:getComputedStyle($('routeList')).gridTemplateColumns,scroll:document.documentElement.scrollWidth,inner:innerWidth};});
+    const before=await geometry();await open();const after=await geometry();
+    assert.equal(after.header,before.header,JSON.stringify({style,mode,width,height,before,after}));
+    if(width<=720)assert.ok(Math.abs(after.header-height*.25)<=2,JSON.stringify({style,mode,width,height,after}));
+    assert.ok(after.drop.left>=-1&&after.drop.right<=width+1&&after.apply.bottom<=after.tabs+1&&after.grid.height>0,JSON.stringify({style,mode,width,height,after}));
+    assert.equal(after.cols.split(' ').length,2);
+    assert.ok(after.scroll<=width+1);
+    await page.locator('#routeClear').click();await page.locator('#routeApply').click();checks++;
+   }
+  }
+ }
+ await page.setViewportSize({width:320,height:568});await page.evaluate(()=>layout());
+ await open();await clickRoute(12);await page.locator('#routeApply').click();
+ assert.deepEqual((await state()).applied,['12']);
+ await page.waitForFunction(()=>document.querySelector('#titleStats [data-stat="total"] b')?.textContent==='1'&&document.querySelector('#titleStats [data-stat="remaining"] b')?.textContent==='1');
+ await page.reload();assert.deepEqual((await state()).applied,['12']);assert.equal((await state()).changes,0);
+ await open();await clickRoute(11);await page.keyboard.press('Escape');assert.deepEqual((await state()).applied,['12']);
+ checks++;
+ assert.deepEqual(errors,[]);
+ console.log('PASS route filter: '+checks+' logic/layout groups (36 viewport/theme/style combinations)');
+}finally{await browser.close();await new Promise(r=>server.close(r));}

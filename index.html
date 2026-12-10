@@ -1608,14 +1608,20 @@
     </div>
 
     <div class="routepick" id="routePicker">
-      <button id="routeBtn" class="sheetbtn" type="button">🛣️ <span id="routeLabel">ทุก Route</span> ▾</button>
-      <div id="routeDrop" class="sheetdrop" aria-hidden="true">
+      <button id="routeBtn" class="sheetbtn" type="button" aria-expanded="false" aria-controls="routeDrop">🛣️ <span id="routeLabel">ทุก Route</span> ▾</button>
+      <div id="routeDrop" class="sheetdrop" aria-hidden="true" role="group" aria-labelledby="routeDropTitle">
+        <div class="route-drop-heading"><strong id="routeDropTitle">กรอง Route</strong><span id="routeDraftCount" aria-live="polite"></span></div>
+        <label class="route-option route-all"><input id="routeAll" type="checkbox"><span>ทุก Route</span></label>
         <div id="routeList" class="sheetlist"></div>
+        <div class="route-drop-actions">
+          <button id="routeClear" type="button">ล้างตัวกรอง</button>
+          <button id="routeApply" type="button">ใช้ตัวกรอง</button>
+        </div>
       </div>
     </div>
 
     <!-- hidden select used as route filter state -->
-    <select id="routeFilter" aria-label="กรอง Route" style="position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0">
+    <select multiple tabindex="-1" aria-hidden="true" id="routeFilter" aria-label="กรอง Route" style="position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0">
       <option value="">ทุก Route</option>
     </select>
 
@@ -2567,6 +2573,7 @@
       if(placesLayer)placesLayer.clearLayers();
       markerById.clear();
       $('routeFilter').innerHTML='<option value="">ทุก Route</option>';
+      closeRouteDrop_();
       ROUTE_FILTER_SHEET='';
       renderRouteList_();
       showLoading();
@@ -2704,77 +2711,93 @@
     if(!p) closeSortDrop_();
   }, true);
 
+  var ROUTE_FILTER_DRAFT = null;
+
   function openRouteDrop_(){
     closeSheetDrop_();
     closeSortDrop_();
+    ROUTE_FILTER_DRAFT = selectedRouteValues_();
     renderRouteList_();
     $('routeDrop').classList.add('show');
     $('routeDrop').setAttribute('aria-hidden','false');
+    $('routeBtn').setAttribute('aria-expanded','true');
   }
   function closeRouteDrop_(){
     if(!$('routeDrop')) return;
+    ROUTE_FILTER_DRAFT = null;
     $('routeDrop').classList.remove('show');
     $('routeDrop').setAttribute('aria-hidden','true');
+    $('routeBtn').setAttribute('aria-expanded','false');
   }
   function routeDropIsOpen_(){
     return $('routeDrop') && $('routeDrop').classList.contains('show');
   }
-  function routeLabelFor_(route){
-    route = String(route || '').trim();
-    return route ? ('Route ' + route) : 'ทุก Route';
+  function normalizeRouteValues_(value){
+    var values = Array.isArray(value) ? value : (typeof value === 'string' ? [value] : []);
+    return Array.from(new Set(values.filter(function(v){return typeof v === 'string' && v.trim();}).map(function(v){return v.trim();})));
+  }
+  function routeLabelFor_(routes){
+    routes = normalizeRouteValues_(routes);
+    return routes.length === 0 ? 'ทุก Route' : routes.length === 1 ? ('Route ' + routes[0]) : ('Route (' + routes.length + ')');
   }
   function loadRouteFilterSettings_(){
     try{
-      var raw = localStorage.getItem(ROUTE_FILTER_SETTINGS_KEY);
-      var obj = JSON.parse(raw || '{}');
-      return obj && typeof obj === 'object' ? obj : {};
-    }catch(e){
-      return {};
-    }
+      var obj = JSON.parse(localStorage.getItem(ROUTE_FILTER_SETTINGS_KEY) || '{}');
+      return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
+    }catch(e){return {};}
   }
   function savedRouteFilter_(sheetName){
     var sheet = String(sheetName || '').trim();
-    if(!sheet) return '';
+    if(!sheet) return [];
     var settings = loadRouteFilterSettings_();
-    return typeof settings[sheet] === 'string' ? settings[sheet] : '';
+    return normalizeRouteValues_(Object.prototype.hasOwnProperty.call(settings,sheet) ? settings[sheet] : []);
   }
-  function saveRouteFilter_(route){
+  function saveRouteFilter_(routes){
     var sheet = String(CURRENT_SHEET || '').trim();
     if(!sheet) return;
     var settings = loadRouteFilterSettings_();
-    settings[sheet] = String(route || '');
-    try{ localStorage.setItem(ROUTE_FILTER_SETTINGS_KEY, JSON.stringify(settings)); }catch(e){}
+    Object.defineProperty(settings,sheet,{value:normalizeRouteValues_(routes),enumerable:true,configurable:true,writable:true});
+    try{localStorage.setItem(ROUTE_FILTER_SETTINGS_KEY, JSON.stringify(settings));}catch(e){}
+  }
+  function availableRouteValues_(){
+    return Array.from($('routeFilter').options).map(function(o){return o.value;}).filter(Boolean);
+  }
+  function validRouteValues_(routes){
+    var wanted = new Set(normalizeRouteValues_(routes));
+    return availableRouteValues_().filter(function(v){return wanted.has(v);});
+  }
+  function updateRouteDraftUI_(){
+    var draft = ROUTE_FILTER_DRAFT === null ? selectedRouteValues_() : ROUTE_FILTER_DRAFT;
+    var checked = new Set(draft);
+    $('routeAll').checked = draft.length === 0;
+    $('routeList').querySelectorAll('input[data-route]').forEach(function(input){
+      input.checked = checked.has(input.value);
+    });
+    $('routeDraftCount').textContent = draft.length ? ('เลือกแล้ว ' + draft.length + ' Route') : 'ทุก Route';
+    $('routeApply').textContent = 'ใช้ตัวกรอง' + (draft.length ? ' (' + draft.length + ')' : '');
   }
   function renderRouteList_(){
-    var select = $('routeFilter');
-    if(!select) return;
-    var current = String(select.value || '');
-    var html = '';
-    for(var i=0;i<select.options.length;i++){
-      var option = select.options[i];
-      var value = String(option.value || '');
-      var active = value === current;
-      html +=
-        '<button class="sheetitem' + (active ? ' active' : '') + '" type="button" data-route="' + escapeHtml(value) + '">' +
-          '<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(option.textContent || routeLabelFor_(value)) + '</span>' +
-          (active ? '<span>✓</span>' : '<span style="opacity:.65"> </span>') +
-        '</button>';
+    var routes = availableRouteValues_();
+    var list = $('routeList');
+    var existing = Array.from(list.querySelectorAll('input[data-route]')).map(function(input){return input.value;});
+    if(JSON.stringify(existing) !== JSON.stringify(routes)){
+      list.innerHTML = routes.map(function(route){
+        return '<label class="route-option"><input type="checkbox" data-route value="' + escapeHtml(route) + '"><span>Route ' + escapeHtml(route) + '</span></label>';
+      }).join('');
     }
-    $('routeList').innerHTML = html;
-    $('routeLabel').textContent = routeLabelFor_(current);
+    $('routeLabel').textContent = routeLabelFor_(selectedRouteValues_());
+    $('routeBtn').title = selectedRouteValues_().length ? selectedRouteValues_().map(function(r){return 'Route ' + r;}).join(', ') : routeLabelFor_([]);
+    updateRouteDraftUI_();
   }
-  function setRouteFilter_(route, fire){
+  function setRouteFilter_(routes, fire){
     var select = $('routeFilter');
-    if(!select) return;
-    route = String(route || '');
-    var exists = Array.prototype.some.call(select.options, function(option){
-      return String(option.value || '') === route;
-    });
-    select.value = exists ? route : '';
-    saveRouteFilter_(select.value);
-    $('routeLabel').textContent = routeLabelFor_(select.value);
+    var previous = selectedRouteValues_();
+    var valid = validRouteValues_(routes);
+    var wanted = new Set(valid);
+    Array.from(select.options).forEach(function(o){o.selected = o.value ? wanted.has(o.value) : valid.length === 0;});
+    saveRouteFilter_(valid);
     renderRouteList_();
-    if(fire) select.dispatchEvent(new Event('change', { bubbles:true }));
+    if(fire && JSON.stringify(previous) !== JSON.stringify(valid)) select.dispatchEvent(new Event('change', {bubbles:true}));
   }
 
   $('routeBtn').addEventListener('click', function(e){
@@ -2783,15 +2806,27 @@
     if(routeDropIsOpen_()) closeRouteDrop_();
     else openRouteDrop_();
   });
-
-  $('routeList').addEventListener('click', function(ev){
-    var btn = ev.target && ev.target.closest ? ev.target.closest('button[data-route]') : null;
-    if(!btn) return;
-    var route = btn.getAttribute('data-route') || '';
+  $('routeList').addEventListener('change', function(ev){
+    var input = ev.target;
+    if(ROUTE_FILTER_DRAFT === null || !input.matches('input[data-route]')) return;
+    var draft = new Set(ROUTE_FILTER_DRAFT);
+    if(input.checked) draft.add(input.value); else draft.delete(input.value);
+    ROUTE_FILTER_DRAFT = validRouteValues_(Array.from(draft));
+    updateRouteDraftUI_();
+  });
+  $('routeAll').addEventListener('change', function(){
+    if(ROUTE_FILTER_DRAFT !== null){ROUTE_FILTER_DRAFT=[];updateRouteDraftUI_();}
+  });
+  $('routeClear').addEventListener('click', function(){
+    if(ROUTE_FILTER_DRAFT !== null){ROUTE_FILTER_DRAFT=[];updateRouteDraftUI_();}
+  });
+  $('routeApply').addEventListener('click', function(){
+    if(ROUTE_FILTER_DRAFT === null) return;
+    var draft=ROUTE_FILTER_DRAFT.slice();
     closeRouteDrop_();
-    setRouteFilter_(route, true);
-  }, true);
-
+    setRouteFilter_(draft,true);
+    $('routeBtn').focus();
+  });
   document.addEventListener('click', function(ev){
     if(!routeDropIsOpen_()) return;
     var picker = ev.target && ev.target.closest ? ev.target.closest('#routePicker') : null;
@@ -2863,11 +2898,15 @@
   var AUTO_REFRESH_PROMISE = null;
   var PLACES_LOAD_SEQ_ = 0;
 
+  function selectedRouteValues_(){
+    var select = $('routeFilter');
+    return select ? Array.from(select.selectedOptions).map(function(o){return o.value;}).filter(Boolean) : [];
+  }
   function routeSummaryPlaces_(){
-    var route = $('routeFilter') ? String($('routeFilter').value || '') : '';
-    if(!route) return PLACES;
+    var routes = new Set(selectedRouteValues_());
+    if(!routes.size) return PLACES;
     return PLACES.filter(function(place){
-      return String((place && place.route) || '') === route;
+      return routes.has(String((place && place.route) || '').trim());
     });
   }
 
@@ -3392,9 +3431,9 @@
       arr = arr.filter(function(p){ return !p.visited; });
     }
 
-    var route = $('routeFilter') ? String($('routeFilter').value || '') : '';
-    if(route){
-      arr = arr.filter(function(p){ return String((p && p.route) || '') === route; });
+    var routes = new Set(selectedRouteValues_());
+    if(routes.size){
+      arr = arr.filter(function(p){ return routes.has(String((p && p.route) || '').trim()); });
     }
 
     if(q){
@@ -3442,28 +3481,21 @@
   function renderRouteFilter_(){
     var select = $('routeFilter');
     if(!select) return;
-    var current = String(select.value || '');
     var activeSheet = String(CURRENT_SHEET || '').trim();
-    var requestedRoute = (ROUTE_FILTER_SHEET === activeSheet)
-      ? current
-      : savedRouteFilter_(activeSheet);
-    var routes = [];
-    var seen = new Set();
-    PLACES.forEach(function(p){
-      var route = String((p && p.route) || '').trim();
-      if(route && !seen.has(route)){ seen.add(route); routes.push(route); }
-    });
-    routes.sort(function(a,b){ return a.localeCompare(b, 'th', { numeric:true }); });
-    var wanted=routes.indexOf(requestedRoute)!==-1?requestedRoute:'';
-    if(ROUTE_FILTER_SHEET===activeSheet && current===wanted &&
-       select.options.length===routes.length+1 &&
-       select.options[0].value==='' && select.options[0].textContent==='ทุก Route' &&
-       routes.every(function(route,i){return select.options[i+1].value===route && select.options[i+1].textContent==='Route '+route;}))return;
-    select.innerHTML = '<option value="">ทุก Route</option>' + routes.map(function(route){
-      return '<option value="' + escapeHtml(route) + '">Route ' + escapeHtml(route) + '</option>';
-    }).join('');
-    if(routes.indexOf(requestedRoute) !== -1) select.value = requestedRoute;
-    else select.value = '';
+    var sameSheet = ROUTE_FILTER_SHEET === activeSheet;
+    var requested = sameSheet ? selectedRouteValues_() : savedRouteFilter_(activeSheet);
+    var routes = Array.from(new Set(PLACES.map(function(p){return String((p && p.route) || '').trim();}).filter(Boolean)));
+    routes.sort(function(a,b){return a.localeCompare(b, 'th', {numeric:true});});
+    var wanted = new Set(requested);
+    var selected = routes.filter(function(r){return wanted.has(r);});
+    if(!sameSheet) closeRouteDrop_();
+    if(JSON.stringify(availableRouteValues_()) !== JSON.stringify(routes)){
+      select.innerHTML = '<option value="">ทุก Route</option>' + routes.map(function(route){
+        return '<option value="' + escapeHtml(route) + '">Route ' + escapeHtml(route) + '</option>';
+      }).join('');
+    }
+    Array.from(select.options).forEach(function(o){o.selected = o.value ? wanted.has(o.value) : selected.length === 0;});
+    if(ROUTE_FILTER_DRAFT !== null) ROUTE_FILTER_DRAFT=validRouteValues_(ROUTE_FILTER_DRAFT);
     ROUTE_FILTER_SHEET = activeSheet;
     renderRouteList_();
   }

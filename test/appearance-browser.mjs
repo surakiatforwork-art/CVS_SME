@@ -115,7 +115,7 @@ try{
  await page.evaluate(()=>document.getElementById('titleStats').textContent='ทั้งหมด 200 | เหลือ 70 | ไปแล้ว 130');
  await page.waitForFunction(()=>document.querySelector('[data-stat="visited"] b')?.textContent==='130');
  // Invoke the actual production counter with controlled fixture stores.
- const counterSource=section('  function routeSummaryPlaces_(){','  var map = null;').replace(/  var map = null;$/, '');
+ const counterSource=section('  function selectedRouteValues_(){','  var map = null;').replace(/  var map = null;$/, '');
  await page.evaluate(source=>{
   const render=new Function('PLACES','META','$',source+';return renderTopStats;');
   const stores=[{route:'A',visited:true},{route:'A',visited:false},{route:'B',visited:true}];

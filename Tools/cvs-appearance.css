@@ -630,3 +630,51 @@ button[disabled]{cursor:not-allowed}
 [data-cvs-view="main"] .cvs-store-popup .map-actions .map-link.map-done:not(:disabled):not(.disabled){
  background:var(--cvs-accent);color:var(--cvs-on-accent);border-color:transparent;
 }
+
+@media screen {
+  /* Route-only overlay: never participates in header layout. */
+  [data-cvs-view="main"] #routeDrop.show {
+    display:flex;flex-direction:column;gap:8px;box-sizing:border-box;
+    max-height:min(480px,calc(100dvh - var(--hdrH) - var(--tabsH) - 12px));
+    overflow:hidden;padding:10px;
+  }
+  #routeDrop .route-drop-heading {
+    display:flex;align-items:center;justify-content:space-between;gap:8px;
+    font-size:14px;flex:none;color:var(--cvs-text);
+  }
+  #routeDraftCount {font-size:12px;color:var(--cvs-accent);white-space:nowrap}
+  #routeDrop #routeList {
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;
+    margin:0;min-height:0;max-height:none;overflow:auto;overscroll-behavior:contain;
+    flex:1 1 auto;align-content:start;padding:1px 2px 2px;
+  }
+  #routeDrop .route-option {
+    display:flex;align-items:center;gap:8px;min-width:0;min-height:42px;
+    box-sizing:border-box;padding:7px 9px;border:1px solid var(--cvs-line);
+    border-radius:8px;background:var(--cvs-input);color:var(--cvs-text);
+    font-size:14px;font-weight:550;cursor:pointer;
+  }
+  #routeDrop .route-option span {min-width:0;overflow-wrap:anywhere}
+  #routeDrop .route-option:has(input:checked) {
+    background:var(--cvs-accent-soft);border-color:var(--cvs-accent);color:var(--cvs-accent);
+  }
+  #routeDrop .route-option input {
+    margin:0;width:18px;height:18px;flex:none;accent-color:var(--cvs-accent);cursor:pointer;
+  }
+  #routeDrop .route-all {flex:none}
+  #routeDrop .route-drop-actions {
+    flex:none;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);
+    gap:8px;border-top:1px solid var(--cvs-line);padding-top:8px;
+  }
+  #routeDrop .route-drop-actions button {
+    min-height:42px;padding:6px 8px;border:1px solid var(--cvs-line);
+    border-radius:8px;background:var(--cvs-input);color:var(--cvs-text);
+    font-size:13px;font-weight:600;cursor:pointer;
+  }
+  #routeDrop #routeApply {background:var(--cvs-accent);color:var(--cvs-on-accent);border-color:transparent}
+  @media(max-width:720px) {
+    [data-cvs-view="main"] #routeDrop.show {
+      max-height:min(58dvh,calc(100dvh - var(--hdrH) - var(--tabsH) - 12px));
+    }
+  }
+}
