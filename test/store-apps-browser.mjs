@@ -103,15 +103,22 @@ try{
  const open=async()=>{await page.evaluate(()=>{map.closePopup();markerById.get('1').openPopup()});await page.locator('.map-popup-body[data-id="1"]').waitFor();await sleep(350)};
  await open();
  const popup=page.locator('.map-popup-body[data-id="1"]');
- const point=async()=>{const b=await popup.locator('.map-store-name').boundingBox();assert.ok(b);return {x:Math.round(b.x+b.width/2),y:Math.round(b.y+b.height/2)}};
- const hold=async()=>{let p=await point();await page.mouse.move(p.x,p.y);await page.mouse.down();await sleep(220);assert.equal(await page.locator('.cvs-app-wheel.show').count(),1);return p};
+ const point=async()=>{const b=await popup.locator('.map-report').boundingBox();assert.ok(b);return {x:Math.round(b.x+b.width/2),y:Math.round(b.y+b.height/2)}};
+ const hold=async()=>{let p=await point();await page.mouse.move(p.x,p.y);await page.mouse.down();assert.equal(await page.locator('.cvs-app-wheel.show').count(),1);return p};
  const move=async(p,dx,dy)=>page.mouse.move(p.x+dx,p.y+dy,{steps:5});
  const selection=()=>page.locator('.cvs-app-wheel').getAttribute('data-selection');
  n=await count();let p=await hold();assert.equal(await count(),n);await move(p,-65,0);assert.equal(await selection(),'ghostshift');assert.equal(await count(),n);await page.mouse.up();await assertCall('ghostshift','7-ELEVEN','00497',"ทดสอบ & # / + ? '");assert.equal(await count(),n+1);checks++;
  await sleep(800);p=await hold();await move(p,65,0);assert.equal(await selection(),'keeper');await page.mouse.up();await assertCall('keeper','7-ELEVEN','00497',"ทดสอบ & # / + ? '");checks++;
  n=await count();p=await hold();await move(p,-70,0);await move(p,0,0);assert.equal(await selection(),'none');await page.mouse.up();assert.equal(await count(),n);checks++;
  p=await hold();await move(p,0,-75);await page.mouse.up();assert.equal(await count(),n);checks++;
- p=await point();await page.mouse.move(p.x,p.y);await page.mouse.down();await page.mouse.up();assert.equal(await page.locator('.cvs-app-wheel.show').count(),0);assert.equal(await count(),n);checks++;
+ const reportCount=()=>page.evaluate(()=>oldCalls.filter(x=>x==='report:1').length);
+ let reports=await reportCount();
+ p=await hold();await move(p,0,65);assert.equal(await selection(),'cancel');await page.mouse.up();assert.equal(await count(),n);assert.equal(await reportCount(),reports);checks++;
+ p=await hold();await move(p,60,0);await move(p,0,0);await page.mouse.up();assert.equal(await reportCount(),reports);assert.equal(await count(),n);checks++;
+ p=await point();await page.mouse.move(p.x,p.y);await page.mouse.down();await page.mouse.up();assert.equal(await page.locator('.cvs-app-wheel.show').count(),0);assert.equal(await count(),n);assert.equal(await reportCount(),++reports);checks++;
+ await open();await popup.locator('.map-report').focus();await page.keyboard.press('Enter');assert.equal(await reportCount(),++reports);checks++;
+ await open();const nameBox=await popup.locator('.map-store-name').boundingBox();await page.mouse.move(nameBox.x+nameBox.width/2,nameBox.y+nameBox.height/2);await page.mouse.down();await sleep(250);assert.equal(await page.locator('#storeNamePeek.show').count(),1);assert.equal(await page.locator('.cvs-app-wheel.show').count(),0);await page.mouse.up();assert.equal(await page.locator('#storeNamePeek.show').count(),0);assert.equal(await count(),n);assert.equal(await reportCount(),reports);checks++;
+ await open();
  p=await hold();await move(p,-65,0);await page.evaluate(()=>map.closePopup());await page.mouse.up();assert.equal(await count(),n);assert.equal(await page.locator('.cvs-app-wheel.show').count(),0);assert.equal(await page.evaluate(()=>map.dragging.enabled()),true);checks++;
  await open();p=await hold();await move(p,65,0);await page.evaluate(()=>{window.savedSheet=CURRENT_SHEET;CURRENT_SHEET='TEST-B'});await page.mouse.up();assert.equal(await count(),n);await page.evaluate(()=>{CURRENT_SHEET=savedSheet});checks++;
  await open();p=await hold();await move(p,65,0);await page.evaluate(()=>{PLACES[0].number='00001'});await page.mouse.up();assert.equal(await count(),n);await page.evaluate(()=>{PLACES[0].number='497'});checks++;
@@ -122,10 +129,12 @@ try{
  // Actual Chromium touch input via CDP, not synthetic pointer event dispatch.
  await open();const cdp=await page.context().newCDPSession(page);await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:2});
  const touch=async(type,pts)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:pts.map((q,i)=>({x:q.x,y:q.y,id:i}))});
- p=await point();await touch('touchStart',[p]);await sleep(240);assert.equal(await page.locator('.cvs-app-wheel.show').count(),1);await touch('touchMove',[{x:p.x-70,y:p.y}]);assert.equal(await selection(),'ghostshift');assert.equal(await count(),n);await touch('touchEnd',[]);await sleep(100);assert.equal(await count(),n+1);await assertCall('ghostshift','7-ELEVEN','00497',"ทดสอบ & # / + ? '");checks++;
- await sleep(800);p=await point();await touch('touchStart',[p]);await sleep(240);await touch('touchMove',[{x:p.x+70,y:p.y}]);assert.equal(await selection(),'keeper');await touch('touchEnd',[]);await sleep(100);assert.equal(await count(),n+2);await assertCall('keeper','7-ELEVEN','00497',"ทดสอบ & # / + ? '");checks++;
- n=await count();p=await point();await touch('touchStart',[p]);await sleep(240);await touch('touchMove',[{x:p.x-70,y:p.y}]);await touch('touchStart',[{x:p.x-70,y:p.y},{x:p.x+60,y:p.y+30}]);await touch('touchEnd',[]);await sleep(100);assert.equal(await count(),n);assert.equal(await page.locator('.cvs-app-wheel.show').count(),0);checks++;
- await open();p=await point();await touch('touchStart',[p]);await sleep(240);await touch('touchMove',[{x:p.x+70,y:p.y}]);await touch('touchCancel',[]);await sleep(100);assert.equal(await count(),n);assert.equal(await page.locator('.cvs-app-wheel.show').count(),0);checks++;
+ p=await point();await touch('touchStart',[p]);assert.equal(await page.locator('.cvs-app-wheel.show').count(),1);await touch('touchMove',[{x:p.x-70,y:p.y}]);assert.equal(await selection(),'ghostshift');assert.equal(await count(),n);await touch('touchEnd',[]);await sleep(100);assert.equal(await count(),n+1);await assertCall('ghostshift','7-ELEVEN','00497',"ทดสอบ & # / + ? '");checks++;
+ await sleep(800);p=await point();await touch('touchStart',[p]);await touch('touchMove',[{x:p.x+70,y:p.y}]);assert.equal(await selection(),'keeper');await touch('touchEnd',[]);await sleep(100);assert.equal(await count(),n+2);await assertCall('keeper','7-ELEVEN','00497',"ทดสอบ & # / + ? '");checks++;
+ n=await count();p=await point();await touch('touchStart',[p]);await touch('touchMove',[{x:p.x-70,y:p.y}]);await touch('touchStart',[{x:p.x-70,y:p.y},{x:p.x+60,y:p.y+30}]);await touch('touchEnd',[]);await sleep(100);assert.equal(await count(),n);assert.equal(await page.locator('.cvs-app-wheel.show').count(),0);checks++;
+ await open();p=await point();await touch('touchStart',[p]);await touch('touchMove',[{x:p.x+70,y:p.y}]);await touch('touchCancel',[]);await sleep(100);assert.equal(await count(),n);assert.equal(await page.locator('.cvs-app-wheel.show').count(),0);checks++;
+ await open();let rt=await reportCount();p=await point();await touch('touchStart',[p]);await touch('touchMove',[{x:p.x,y:p.y+70}]);assert.equal(await selection(),'cancel');await touch('touchEnd',[]);await sleep(100);assert.equal(await count(),n);assert.equal(await reportCount(),rt);checks++;
+ await open();p=await point();await touch('touchStart',[p]);await touch('touchEnd',[]);await sleep(100);assert.equal(await reportCount(),rt+1);assert.equal(await count(),n);checks++;
  await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:false});
  // Responsive bounds with real page, native/dark and compact width.
  for(const theme of ['light','dark'])for(const width of [320,360,390,430]){
