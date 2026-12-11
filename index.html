@@ -699,51 +699,6 @@
       flex:0 0 auto;
     }
     .map-copy-store:active{ transform:scale(.94); }
-    .store-name-peek{
-      position:fixed;
-      z-index:1001000;
-      max-width:calc(100vw - 32px);
-      padding:10px 14px;
-      border:1px solid rgba(255,255,255,.42);
-      border-radius:999px 999px 999px 14px;
-      background:linear-gradient(135deg,#0f8f83,#0b7c73);
-      box-shadow:0 14px 30px rgba(6,78,70,.34);
-      color:#fff;
-      font-size:14px;
-      font-weight:1000;
-      line-height:1.25;
-      text-align:center;
-      pointer-events:none;
-      opacity:0;
-      transform:translate(-50%,-100%) scale(.12);
-      transform-origin:50% 100%;
-      transition:opacity .12s ease, transform .2s cubic-bezier(.2,.85,.25,1.2);
-    }
-    .store-name-peek::after{
-      content:'';
-      position:absolute;
-      left:50%;
-      bottom:-6px;
-      width:12px;
-      height:12px;
-      background:#0b7c73;
-      transform:translateX(-50%) rotate(45deg);
-      border-radius:0 0 3px 0;
-    }
-    .store-name-peek.show{
-      opacity:1;
-      transform:translate(-50%,-100%) scale(1);
-    }
-    .store-name-peek.below{
-      border-radius:14px 999px 999px 999px;
-      transform:translate(-50%,0) scale(.12);
-      transform-origin:50% 0;
-    }
-    .store-name-peek.below::after{
-      top:-6px;
-      bottom:auto;
-    }
-    .store-name-peek.below.show{ transform:translate(-50%,0) scale(1); }
     .leaflet-popup-content{
       width:min(224px, calc(100vw - 48px)) !important;
       margin:10px 12px;
@@ -1522,6 +1477,7 @@
     }
   </style>
   <link rel="stylesheet" href="Tools/cvs-appearance.css">
+<link rel="stylesheet" href="Tools/cvs-store-apps.css">
 </head>
 
 <body>
@@ -1698,7 +1654,6 @@
 </div>
 
 <div id="toast" class="toast">—</div>
-<div id="storeNamePeek" class="store-name-peek" role="status" aria-live="polite" aria-hidden="true"></div>
 
 <div id="repOverlay" class="rep-overlay" aria-hidden="true">
   <div class="rep-modal is-loading" role="dialog" aria-modal="true">
@@ -1885,6 +1840,7 @@
 <script src="Tools/worker-auth.js"></script>
 <script src="Tools/backend-client.js"></script>
 <script src="Tools/visit-expiry-ui.js"></script>
+<script src="Tools/cvs-store-apps.js"></script>
 <script>
   const CONFIG = {
     API_URL: 'https://script.google.com/macros/s/AKfycbwECEynatTTsTWMMsZh2r3EO5LBQkY4IhSjziXyAxx8kdx8o-ykpZDB3EtSUpUkA_z76Q/exec',
@@ -2261,41 +2217,14 @@
     return await jsonp(url, 30000);
   }
 
-  var storeNamePeekPointerId = null;
-  var storeNamePeekPointerType = '';
-
-  function hideStoreNamePeek_(){
-    storeNamePeekPointerId = null;
-    storeNamePeekPointerType = '';
-    var peek = $('storeNamePeek');
-    if(!peek) return;
-    peek.classList.remove('show', 'below');
-    peek.setAttribute('aria-hidden', 'true');
-  }
-
-  function showStoreNamePeek_(target, place, pointerId, pointerType){
-    if(!target || !place) return;
-    var peek = $('storeNamePeek');
-    if(!peek) return;
-    var rect = target.getBoundingClientRect();
-    var showBelow = rect.top < 100;
-    peek.textContent = String(place.name || '');
-    peek.classList.toggle('below', showBelow);
-    peek.style.left = (rect.left + rect.width / 2) + 'px';
-    peek.style.top = (showBelow ? rect.bottom + 10 : rect.top - 8) + 'px';
-    peek.setAttribute('aria-hidden', 'false');
-    storeNamePeekPointerId = pointerId;
-    storeNamePeekPointerType = String(pointerType || '');
-    requestAnimationFrame(function(){
-      if(storeNamePeekPointerId !== pointerId) return;
-      peek.classList.add('show');
-      var bubble = peek.getBoundingClientRect();
-      var shift = 0;
-      if(bubble.left < 10) shift = 10 - bubble.left;
-      else if(bubble.right > window.innerWidth - 10) shift = (window.innerWidth - 10) - bubble.right;
-      if(shift){ peek.style.left = (rect.left + rect.width / 2 + shift) + 'px'; }
-    });
-  }
+  var storeApps_ = window.CVSStoreApps.create({
+    source: 'sme-cvs',
+    getSheet: function(){ return CURRENT_SHEET; },
+    getPlaces: function(){ return PLACES; },
+    getMap: function(){ return map; },
+    notify: function(message){ showToast(message); }
+  });
+  function hideStoreNamePeek_(){ storeApps_.cancel(); }
 
   function normalizeStoreCopyFields_(value){
     var fields = value && typeof value === 'object' ? value : {};
@@ -2578,6 +2507,7 @@
       renderRouteList_();
       showLoading();
     }
+    hideStoreNamePeek_();
     CURRENT_SHEET = nextSheet;
     if(persist){
       try{ localStorage.setItem(SELECTED_SHEET_KEY, CURRENT_SHEET); }catch(e){}
@@ -4401,8 +4331,12 @@
       var lastText = formatLastVisited(p.lastVisitedDate);
 
       var rowHtml =
-        '<div class="item" data-id="' + escapeHtml(p.id) + '">' +
-          '<div class="name">[' + escapeHtml(p.id) + '] ' + escapeHtml(p.name) + '</div>' +
+        '<div class="item" data-id="' + escapeHtml(p.id) + '" data-app-sheet="' + escapeHtml(String(CURRENT_SHEET||'')) + '" data-app-account="' + escapeHtml(String(p.account||'')) + '" data-app-number="' + escapeHtml(String(p.number||'')) +  '">' +
+          '<div class="cvs-store-app-heading"><div class="name">[' + escapeHtml(p.id) + '] ' + escapeHtml(p.name) + '</div>' +
+            '<div class="cvs-store-app-buttons">' +
+              '<button class="cvs-store-app-button" data-act="ghostshift" type="button" title="GhostShift" aria-label="เปิด GhostShift"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="m8 6 2-3h4l2 3"/><circle cx="12" cy="13" r="4"/></svg></button>' +
+              '<button class="cvs-store-app-button" data-act="keeper" type="button" title="Keeper" aria-label="เปิด Keeper"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="3" width="15" height="15" rx="3"/><path d="M3 7v12a2 2 0 0 0 2 2h12M7 15l4-4 3 3 3-3 4 4"/><circle cx="11" cy="7" r="1"/></svg></button>' +
+            '</div></div>' +
           '<div class="sub">' + locText + '</div>' +
           '<div class="sub">🗓️ ไปล่าสุด: ' + escapeHtml(lastText) + '</div>' +
           '<div class="actions">' +
@@ -4540,7 +4474,7 @@
       var visitWarning = markerState.kind === "warning";
 
       var popup =
-        '<div class="map-popup-body" data-id="' + escapeHtml(p.id) + '">' +
+        '<div class="map-popup-body" data-id="' + escapeHtml(p.id) + '" data-app-sheet="' + escapeHtml(String(CURRENT_SHEET||'')) + '" data-app-account="' + escapeHtml(String(p.account||'')) + '" data-app-number="' + escapeHtml(String(p.number||'')) +  '">' +
         '<div class="map-store-title"><span class="map-store-name">' + escapeHtml(p.name) + '</span>' +
           '<button class="map-copy-store" type="button" data-id="' + escapeHtml(p.id) + '" aria-label="คัดลอกข้อมูลร้าน" title="คัดลอกข้อมูลร้าน">⧉</button>' +
         '</div>' +
@@ -5308,6 +5242,7 @@
 
     var act = btn.getAttribute('data-act');
 
+    if(act === 'ghostshift' || act === 'keeper'){ ev.preventDefault(); ev.stopPropagation(); storeApps_.launchFromNode(act,item,place); return; }
     if(act === 'nav'){ navigateToPlace_(place); return; }
     if(act === 'report'){ openReport(place); return; }
     if(act === 'done'){ confirmAndMarkVisited(place); return; }
@@ -5397,23 +5332,12 @@
     if(!popup || (ev.target && ev.target.closest && ev.target.closest('button, a'))) return;
     var id = popup.getAttribute('data-id');
     var place = PLACES.find(function(x){ return String(x.id) === String(id); });
-    if(!place) return;
+    if(!place || ev.button !== 0 || ev.isPrimary === false) return;
     ev.preventDefault();
     ev.stopPropagation();
-    try{ popup.setPointerCapture(ev.pointerId); }catch(e){}
-    showStoreNamePeek_(popup, place, ev.pointerId, ev.pointerType);
+    storeApps_.start(ev,popup,place);
   }, true);
 
-  document.addEventListener('pointerup', function(ev){
-    if(storeNamePeekPointerId === ev.pointerId) hideStoreNamePeek_();
-  }, true);
-  document.addEventListener('pointercancel', function(ev){
-    // Android can dispatch pointercancel while a finger is still held on Leaflet.
-    if(storeNamePeekPointerId === ev.pointerId && storeNamePeekPointerType !== 'touch') hideStoreNamePeek_();
-  }, true);
-  document.addEventListener('touchend', function(){
-    if(storeNamePeekPointerType === 'touch') hideStoreNamePeek_();
-  }, true);
   document.addEventListener('selectstart', function(ev){
     var popup = ev.target && ev.target.closest ? ev.target.closest('.map-popup-body[data-id]') : null;
     if(popup) ev.preventDefault();
@@ -5576,6 +5500,7 @@
 
   function setPage(page){
     var isMap = (page === 'map');
+    if(!isMap)hideStoreNamePeek_();
 
     document.body.classList.toggle('map-open', isMap);
     updateFixedHeights();

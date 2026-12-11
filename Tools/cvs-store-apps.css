@@ -1,0 +1,39 @@
+/* Scoped store actions; no header, tab, map marker or report changes. */
+.item .cvs-store-app-heading{display:flex;align-items:flex-start;gap:8px;min-width:0}
+.item .cvs-store-app-heading .name{flex:1;min-width:0;overflow-wrap:anywhere}
+.cvs-store-app-buttons{display:flex;gap:6px;flex:none;align-items:center}
+.cvs-store-app-button{display:grid;place-items:center;width:44px;height:44px;min-width:44px;padding:0;border-radius:12px;border:1px solid currentColor;cursor:pointer;background:transparent}
+.cvs-store-app-button svg,.cvs-wheel-half svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.cvs-store-app-button:active{transform:scale(.95)}
+.cvs-store-app-button:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.cvs-store-app-button[data-act="ghostshift"]{color:#167d5e;background:#e0f3e9;border-color:#a9d5c0}
+.cvs-store-app-button[data-act="keeper"]{color:#7441b6;background:#efe7fa;border-color:#d4bce9}
+[data-cvs-theme="dark"] .cvs-store-app-button[data-act="ghostshift"]{color:#8bd7b6;background:#213f35;border-color:#456f5b}
+[data-cvs-theme="dark"] .cvs-store-app-button[data-act="keeper"]{color:#ceb3fa;background:#382b4d;border-color:#654d86}
+/* Disable native gesture interpretation only on existing store popup content. */
+.map-popup-body[data-id]{touch-action:none;-webkit-touch-callout:none;user-select:none}
+.cvs-app-wheel{--cvs-wheel-size:240px;--cvs-wheel-x:0px;--cvs-wheel-y:0px;position:fixed;z-index:1001000;left:0;top:0;width:var(--cvs-wheel-size);height:var(--cvs-wheel-size);transform:translate(-50%,-50%) scale(.78);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .12s,transform .18s cubic-bezier(.2,.8,.3,1.15);font-family:inherit}
+.cvs-app-wheel.show{visibility:visible;opacity:1;transform:translate(-50%,-50%) scale(1)}
+.cvs-wheel-disc{position:relative;width:100%;height:100%;overflow:hidden;border:3px solid #fff;border-radius:50%;box-shadow:0 10px 26px #062d2550;background:#fff}
+.cvs-wheel-half{position:absolute;top:0;bottom:0;width:50%;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:4px;padding-top:3%;font-size:12px;line-height:1.2;transition:background .12s,color .12s}
+.cvs-wheel-ghost{left:0;color:#167d5e;background:#ddf3e9;border-right:1px solid #fff}
+.cvs-wheel-keeper{right:0;color:#7441b6;background:#ede4f8;border-left:1px solid #fff}
+.cvs-wheel-half svg{width:27px;height:27px}
+.cvs-wheel-half span{font-size:17px;font-weight:700}
+.cvs-wheel-store{position:absolute;top:11%;left:9%;right:9%;text-align:center;color:#24483c;font-size:11px;line-height:1.25;pointer-events:none}
+.cvs-wheel-store strong,.cvs-wheel-store small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cvs-wheel-store small{font-size:10px}
+.cvs-wheel-dead{position:absolute;width:29%;height:29%;left:50%;top:50%;transform:translate(-50%,-50%);border-radius:50%;border:1px dashed #a9bdb4;background:#fff}
+.cvs-wheel-knob{position:absolute;width:19%;height:19%;border-radius:50%;border:2px solid white;background:#344d43;box-shadow:0 3px 9px #0003;left:50%;top:50%;transform:translate(calc(-50% + var(--cvs-wheel-x)),calc(-50% + var(--cvs-wheel-y)))}
+.cvs-wheel-hint{position:absolute;bottom:10%;left:5%;right:5%;text-align:center;font-size:10px;font-weight:700;color:#24483c}
+.cvs-app-wheel[data-selection="ghostshift"] .cvs-wheel-ghost{background:#167d5e;color:#fff}
+.cvs-app-wheel[data-selection="keeper"] .cvs-wheel-keeper{background:#7441b6;color:#fff}
+.cvs-app-wheel[data-selection="ghostshift"] .cvs-wheel-knob{background:#125c46}
+.cvs-app-wheel[data-selection="keeper"] .cvs-wheel-knob{background:#57328b}
+[data-cvs-theme="dark"] .cvs-wheel-disc{border-color:#40524a;background:#243630}
+[data-cvs-theme="dark"] .cvs-wheel-ghost{background:#274a3c;color:#9ce8c7;border-color:#40524a}
+[data-cvs-theme="dark"] .cvs-wheel-keeper{background:#47335f;color:#ddc4ff;border-color:#40524a}
+[data-cvs-theme="dark"] .cvs-wheel-store,[data-cvs-theme="dark"] .cvs-wheel-hint{color:#f1f6f3;text-shadow:0 1px 3px #0008}
+[data-cvs-theme="dark"] .cvs-wheel-dead{background:#243630;border-color:#75897f}
+@media(prefers-reduced-motion:reduce){.cvs-app-wheel,.cvs-wheel-half{transition:none}.cvs-store-app-button:active{transform:none}}
+@media(max-width:330px){.cvs-store-app-buttons{gap:4px}.item .cvs-store-app-heading{gap:5px}}

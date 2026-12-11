@@ -22,7 +22,7 @@ try{
  await page.goto('http://localhost:8491/');
  await page.addScriptTag({content:originalUI+'\nwindow.originalState=CVSVisitExpiryUI.markerState;\n'+ui+'\n'+appearance});
  await page.addScriptTag({content:
- 'var PLACES=[],CURRENT_SHEET="TEST-A",META={total:0,remaining:0},map=null,currentLatLng=null,activeWebRoute=null,lastRealtimeRenderAt=0,gpsMarkerAnimation=null,currentMarker=null,headerCalls=0,mapCalls=0,routeCalls=0,resetCalls=0,sortCalls=0;function $(id){return document.getElementById(id)}function renderHeader(){headerCalls++}function filteredPlaces(){sortCalls++;return PLACES.filter(p=>!p.visited)}function hasLatLng_(p){return p.lat!=null&&p.lng!=null}function formatLastVisited(s){return s||"-"}function escapeHtml(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}function onResetAll(){resetCalls++}function haversineKm(a,b){return Math.abs(a.lat-b.lat)*111}function setCurrentLocation(lat,lng){currentLatLng={lat,lng}}function updateActiveWebRoute_(){routeCalls++}function renderMap(){mapCalls++}function initMap(){}function updateFixedHeights(){}function refreshAfterAdminExpiry_(){}\n'+list+before+gps+setPage});
+ 'var PLACES=[],CURRENT_SHEET="TEST-A",META={total:0,remaining:0},map=null,currentLatLng=null,activeWebRoute=null,lastRealtimeRenderAt=0,gpsMarkerAnimation=null,currentMarker=null,headerCalls=0,mapCalls=0,routeCalls=0,resetCalls=0,sortCalls=0;function $(id){return document.getElementById(id)}function renderHeader(){headerCalls++}function filteredPlaces(){sortCalls++;return PLACES.filter(p=>!p.visited)}function hasLatLng_(p){return p.lat!=null&&p.lng!=null}function formatLastVisited(s){return s||"-"}function escapeHtml(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}function onResetAll(){resetCalls++}function haversineKm(a,b){return Math.abs(a.lat-b.lat)*111}function setCurrentLocation(lat,lng){currentLatLng={lat,lng}}function updateActiveWebRoute_(){routeCalls++}function renderMap(){mapCalls++}function initMap(){}function updateFixedHeights(){}function refreshAfterAdminExpiry_(){}function hideStoreNamePeek_(){}\n'+list+before+gps+setPage});
  const result=await page.evaluate(async()=>{
   const ok=(v,m)=>{if(!v)throw Error(m);};
   const eq=(a,b,m)=>ok(JSON.stringify(a)===JSON.stringify(b),m);
@@ -40,7 +40,8 @@ try{
   ok(ref.get('3')!==refs().get('3')&&ref.get('2')===refs().get('2'),'changed row replaced only');
   PLACES.reverse();renderList();await tick();ok(ref.get('2')===refs().get('2'),'reorder keeps unchanged node');
   ok([...refs().keys()][0]==='191','order');
-  let expected=rows();renderListLegacy();await tick();eq(rows(),expected,'legacy HTML equivalence after observer');
+  const oldProjection=()=>[...$('list').children].map(n=>{const c=n.cloneNode(true);for(const a of ['data-app-sheet','data-app-account','data-app-number'])c.removeAttribute(a);const h=c.querySelector('.cvs-store-app-heading');if(h){ok(h.querySelectorAll('.cvs-store-app-button').length===2,'new app actions');h.replaceWith(h.querySelector('.name'));}return c.outerHTML;});
+  let expected=oldProjection();renderListLegacy();await tick();eq(oldProjection(),expected,'legacy HTML equivalence after observer, excluding only new store app actions');
   renderList();await tick();ok(refs().size===191,'external DOM replacement full fallback');
   ref=refs();CURRENT_SHEET='TEST-B';PLACES=PLACES.map(p=>({...p}));renderList();await tick();ok(ref.get('2')!==refs().get('2'),'cross-sheet recreate');
   // Simulate loading/error markup outside renderList: metadata must fail closed.

@@ -17,7 +17,7 @@ const inline=html.match(/<style>([\s\S]*?)<\/style>/)[1];
 const start=html.indexOf('      var navHtml =');
 const fragment=html.slice(start,html.indexOf('      var id=String(p.id);',start));
 function popup(visited){
- const ctx={p:{id:'fixture',name:'7-ELEVEN สาขาตัวอย่าง',visited,lastVisitedDate:'2026-12-06'},link:true,hasActiveRouteFor_:()=>false,escapeHtml:String,formatLastVisited:String,window:{}};
+ const ctx={CURRENT_SHEET:'TEST-A',p:{id:'fixture',account:'7-ELEVEN',number:'00497',name:'7-ELEVEN สาขาตัวอย่าง',visited,lastVisitedDate:'2026-12-06'},link:true,hasActiveRouteFor_:()=>false,escapeHtml:String,formatLastVisited:String,window:{}};
  ctx.readMarkerState=p=>({kind:p.visited?"visited":"unvisited"});vm.createContext(ctx);vm.runInContext(fragment,ctx);
  return '<div class="leaflet-popup cvs-store-popup"><div class="leaflet-popup-content-wrapper"><div class="leaflet-popup-content">'+ctx.popup+'</div></div></div>';
 }
