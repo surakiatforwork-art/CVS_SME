@@ -1,0 +1,7 @@
+# Timestamp Web (APK v1.7.2 parity)
+Source: https://github.com/surakiatforwork-art/Timestamp_Cam/tree/9b3eb790108be330c8c77ad4a0ae83ba45d6a802
+Branch: feature/cvs-web-parity (web-only, not Android main or iOS)
+Build: npm ci; npm run build. Copy dist/assets, dist/fonts and favicon files into Tools/timestamp-web; copy dist/index.html into Tools/Timestamp.html and prefix relative assets/ and favicon paths with timestamp-web/.
+Existing PT_TS_DB_V1 data is copied once into timestamp-photos, with original blobs and timestamps retained. The old database remains an untouched recovery copy. Migration is local to each origin and device.
+Android-only features are hidden/disabled. Browser camera, local storage, browser downloads, Leaflet fallback and local ArialMT font selection are supported where APIs permit.
+Tests: 28 APK-derived Playwright regression cases; 48 built-path groups across both CVS projects and three viewports. Physical iPhone camera, font and haptics not verified.
