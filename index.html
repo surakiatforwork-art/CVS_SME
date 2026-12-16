@@ -1885,7 +1885,7 @@
 </div>
 
 <script src="Tools/worker-auth.js"></script>
-<script src="Tools/backend-client.js"></script>
+<script src="Tools/backend-client.js?v=20261217"></script>
 <script src="Tools/visit-expiry-ui.js"></script>
 <script src="Tools/cvs-store-apps.js"></script>
 <script>
@@ -2507,6 +2507,8 @@
   });
 
   var SHEETS = [];
+  var SHEET_LABELS = Object.create(null);
+  function sheetLabelFor_(id){ return SHEET_LABELS[id] || String(id || ''); }
   var CURRENT_SHEET = '';
   var ROUTE_FILTER_SHEET = '';
 
@@ -2515,7 +2517,7 @@
   }
 
   function projectTitleText_(){
-    var s = CURRENT_SHEET ? String(CURRENT_SHEET) : 'GBKK';
+    var s = CURRENT_SHEET ? sheetLabelFor_(CURRENT_SHEET) : 'GBKK';
     return s + ' Tracker';
   }
 
@@ -2523,7 +2525,7 @@
     var t = projectTitleText_();
     document.title = t;
     $('projTitle').textContent = t;
-    $('sheetLabel').textContent = CURRENT_SHEET ? String(CURRENT_SHEET) : '—';
+    $('sheetLabel').textContent = CURRENT_SHEET ? sheetLabelFor_(CURRENT_SHEET) : '—';
   }
 
   function openSheetDrop_(){
@@ -2549,7 +2551,7 @@
 
     if(q){
       arr = arr.filter(function(n){
-        return String(n || '').toLowerCase().indexOf(q) !== -1;
+        return sheetLabelFor_(n).toLowerCase().indexOf(q) !== -1;
       });
     }
 
@@ -2564,7 +2566,7 @@
       var active = (name === String(CURRENT_SHEET));
       html +=
         '<button class="sheetitem' + (active ? ' active' : '') + '" type="button" data-sheet="' + escapeHtml(name) + '">' +
-          '<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(name) + '</span>' +
+          '<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(sheetLabelFor_(name)) + '</span>' +
           (active ? '<span>✓</span>' : '<span style="opacity:.65"> </span>') +
         '</button>';
     }
@@ -5757,6 +5759,7 @@
       var res = await apiGetSheets();
       if(res && res.ok && Array.isArray(res.sheets) && res.sheets.length){
         SHEETS = res.sheets.slice();
+        SHEET_LABELS = Object.assign(Object.create(null),res.labels || {});
         var def = res.defaultSheet ? String(res.defaultSheet) : '';
         var saved = '';
         try{ saved = localStorage.getItem(SELECTED_SHEET_KEY) || ''; }catch(e){ saved = ''; }

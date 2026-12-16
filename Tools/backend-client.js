@@ -75,6 +75,7 @@
       return {
         ok:true,
         defaultSheet:result.defaultTeamId || '',
+        labels:Object.fromEntries((result.teams || []).map(function(t){ return [t.id,t.name || t.id]; })),
         sheets:(result.teams || []).map(function(team){ return team.id; })
       };
     }

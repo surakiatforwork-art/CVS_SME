@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync,readdirSync} from 'node:fs';
+const db=new DatabaseSync(':memory:');const dir=new URL('../migrations/',import.meta.url);
+for(const f of readdirSync(dir).filter(x=>x.endsWith('.sql')&&x<'0007').sort()) db.exec(readFileSync(new URL(f,dir),'utf8'));
+db.exec("INSERT INTO teams(team_id,name,source_sheet,active,updated_at) VALUES('A','A','A',1,'before'),('B','B','B',1,'before')");
+const old=db.prepare('SELECT team_id,name,source_sheet,active,updated_at FROM teams ORDER BY team_id').all();
+db.exec(readFileSync(new URL('0007_team_registry.sql',dir),'utf8'));
+assert.deepEqual(db.prepare('SELECT team_id,name,source_sheet,active,updated_at FROM teams ORDER BY team_id').all(),old);
+assert.equal(db.prepare("SELECT missing_count FROM teams WHERE team_id='A'").get().missing_count,0);
+db.exec("UPDATE teams SET source_sheet_id='12' WHERE team_id='A'");
+assert.throws(()=>db.exec("UPDATE teams SET source_sheet_id='12' WHERE team_id='B'"));
+console.log('additive registry migration PASS: preserve existing rows, default counters, unique source ID');

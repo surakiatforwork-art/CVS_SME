@@ -284,7 +284,12 @@
         const changed=Number(expiry.storesChanged??result.inbound?.storesChanged??0);
         const pending=Number(result.pending||0);
         const conflicts=Number(result.conflicts||0);
-        const checkedTeams=Number(result.inbound?.teamsReconciled||0);
+        const registry=result.inbound?.registry;
+        const checkedTeams=Number(registry?.eligible??result.inbound?.teamsReconciled??0);
+        const actions={ADD:'เพิ่ม',RENAME:'เปลี่ยนชื่อ',MISSING:'รอยืนยันว่าลบ',DEACTIVATE:'ปิด',REACTIVATE:'คืน',QUARANTINE:'พัก'};
+        const registryNote=(registry?.changes||[]).filter(c=>actions[c.kind])
+          .map(c=>' · '+actions[c.kind]+' '+(c.name||c.team_id)).join('')+
+          (registry?.invalid||[]).map(c=>' · ตรวจสอบ '+c.name+' ('+c.reason+')').join('');
         const resolved=Number(expiry.resolved??result.reportConfigLww?.resolved??0);
         const unresolved=Number(result.reportConfigLww?.unresolved||0);
         const incomplete=pending>0||conflicts>0||unresolved>0||Boolean(draftSaveFailure)||Boolean(expiry.reason);
@@ -297,7 +302,7 @@
           ' รายการ · ข้อมูลร้านที่เปลี่ยน '+changed+
           ' · แก้ Conflict อัตโนมัติ '+resolved+
           ' · ค้างส่ง '+pending+' · รายการขัดแย้ง '+conflicts+
-          expiryNote+
+          registryNote+expiryNote+
           (unresolved?' · ไม่มีหลักฐานเวลาพอ '+unresolved:'')+
           (draftSaveFailure?' · Draft ในเครื่องยังไม่ได้บันทึก: '+draftSaveFailure:''),
           incomplete

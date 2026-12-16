@@ -32,7 +32,7 @@ export function expiryPolicy(env) {
   if (!["DRY_RUN","ON"].includes(env.VISIT_EXPIRY_MODE)) return null;
   // ALL is an explicit selection of the project allowlist, never arbitrary sheets.
   const teamId=String(env.VISIT_EXPIRY_TEAM||"");
-  const allowed=SUPPORTED_TEAMS.filter(t=>!env.ALLOWED_TEAMS || String(env.ALLOWED_TEAMS).split(",").map(x=>x.trim()).includes(t));
+  const allowed=env.registryIds || SUPPORTED_TEAMS.filter(t=>!env.ALLOWED_TEAMS || String(env.ALLOWED_TEAMS).split(",").map(x=>x.trim()).includes(t));
   const teamIds=teamId==="ALL"?allowed:allowed.filter(t=>t===teamId);
   if(!teamIds.length)return null;
   const raw=String(env.VISIT_EXPIRY_DAYS ?? "3");

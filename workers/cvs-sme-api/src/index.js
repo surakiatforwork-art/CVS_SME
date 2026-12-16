@@ -1,3 +1,5 @@
+import {planTeamRegistry,registryStatements} from "./team-registry.js";
+const dynamic=env=>env.TEAM_DISCOVERY_MODE==="DYNAMIC";
 import { observeVisitExpiry, expiryPolicy } from "./visit-expiry.js";
 import { queueExpiredVisits, projectExpiryPrefix, AUTO_ACTION } from "./visit-expiry-write.js";
 import { policyEnabled, assertReconcileSnapshot, reconcileFields } from "./field-reconcile.js";
@@ -99,7 +101,7 @@ export default {
 
       const route = matchRoute(request.method, url.pathname);
       if (!route) return json({ ok: false, error: "Not found" }, 404);
-      enforceScope(env, route);
+      await enforceScope(env, route);
       if (route.admin && !["admin","service"].includes(String(auth.role || ""))) {
         return withCors(json({ ok:false,error:"ADMIN_REQUIRED" },403), request, env);
       }
@@ -223,7 +225,7 @@ async function getTeams(env) {
     "SELECT team_id,name FROM teams WHERE active=1 ORDER BY team_id"
   ).all();
   const allowedTeams = parseAllowlist(env.ALLOWED_TEAMS);
-  const teams = results.filter(r => !allowedTeams.length || allowedTeams.includes(String(r.team_id)))
+  const teams = results.filter(r => dynamic(env) || !allowedTeams.length || allowedTeams.includes(String(r.team_id)))
     .map(r => ({ id: r.team_id, name: r.name }));
   if (allowedTeams.length) {
     const order = new Map(allowedTeams.map((id,index) => [id,index]));
@@ -253,7 +255,7 @@ async function getStores(env, teamId) {
 
   let visited = 0;
   let revision = "";
-  const cycle=expiryPolicy(env);
+  const cycle=expiryPolicy(dynamic(env)?{...env,registryIds:[teamId]}:env);
   const stores = results.map(row => {
     if (Number(row.visited) === 1) visited++;
     if (!revision || String(row.updated_at) > revision) revision = String(row.updated_at);
@@ -947,6 +949,7 @@ async function runSyncCycle(env, trigger = "scheduled", force = false) {
       if (!inbound || inbound.ok !== true) {
         throw new Error(inbound?.error || "SHEET_PULL_FAILED");
       }
+      if(dynamic(env)) env={...env,...inbound.registryScope};
       let visitExpiry = null;
       if (["scheduled","manual"].includes(trigger) && ["DRY_RUN","ON"].includes(env.VISIT_EXPIRY_MODE)) {
         try {
@@ -991,6 +994,7 @@ async function runSyncCycle(env, trigger = "scheduled", force = false) {
       const summary = {
         ok:true,runId,trigger,force,inbound:{
           unchanged: Boolean(inbound.unchanged),
+          registry:inbound.registry,
           storesChanged:Number(inbound.storesChanged || 0),
           teamsReconciled:Number(inbound.teamsReconciled || 0),
           conflicts:Number(inbound.conflicts || 0),
@@ -1177,7 +1181,7 @@ async function pullFreshSheetSnapshot(env, force = false, includeFieldSnapshot =
   let lastBridgeError = null;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      const candidate = await bridgeCall(env, "getFreshSheetSnapshot", {}, "");
+      const candidate = await bridgeCall(env, dynamic(env)?"getDynamicSheetSnapshot":"getFreshSheetSnapshot", {}, "");
       if (!candidate || candidate.complete !== true) {
         throw new Error("Bridge returned an incomplete Sheet snapshot");
       }
@@ -1194,7 +1198,7 @@ async function pullFreshSheetSnapshot(env, force = false, includeFieldSnapshot =
   // Preserve complete snapshot semantics for third-party Sheet writers.
   if(policyEnabled(env)){
     if(env.LEGACY_API_URL)throw Error("FIELD_RECONCILE_REQUIRES_CAS_BRIDGE");
-    assertReconcileSnapshot(env,payload);
+    if(!dynamic(env))assertReconcileSnapshot(env,payload);
   }
   payload = {...payload, forceReconciliation: force === true};
 
@@ -1215,7 +1219,8 @@ async function pullFreshSheetSnapshot(env, force = false, includeFieldSnapshot =
     headers:{"content-type":"application/json"},
     body:JSON.stringify({...unsigned, signature}),
   });
-  const response = await handleSheetSnapshot(request, env);
+  const context={};
+  const response = await handleSheetSnapshot(request, env,context);
   const text = await response.text();
   let result;
   try { result = JSON.parse(text); }
@@ -1225,7 +1230,7 @@ async function pullFreshSheetSnapshot(env, force = false, includeFieldSnapshot =
   }
   if(policyEnabled(env)&&(result.stale||result.duplicate))throw Error("FIELD_RECONCILE_STALE_SNAPSHOT");
   return {...result,visitExpiryBatchVersion:payload.visitExpiryBatchVersion===1?1:0,
-    ...(policyEnabled(env)&&includeFieldSnapshot?{fieldPolicySnapshot:payload}:{})};
+    ...(policyEnabled(env)&&includeFieldSnapshot?{fieldPolicySnapshot:context.payload||payload,registryScope:context.scope}:{})};
 }
 
 function bridgeConfigured_(env) {
@@ -1233,6 +1238,15 @@ function bridgeConfigured_(env) {
 }
 
 async function bridgeCall(env, action, params, requestId) {
+  if(dynamic(env)){
+    if(env.LEGACY_API_URL||!policyEnabled(env)) throw Error("DYNAMIC_REQUIRES_V2");
+    if(params?.sheet){
+      const t=env.registrySources?.get(params.sheet);
+      if(!t)throw Error("SUSPENDED_TEAM");
+      params={...params,sheet:t.name,spreadsheetId:env.TEAM_SPREADSHEET_ID,sourceSheetId:t.sourceSheetId};
+      if(action==="expireVisitsBatch")params.targets=params.targets.map(x=>({...x,sheet:t.name}));
+    }
+  }
   if (env.LEGACY_API_URL) {
     return legacyBridgeCall_(env, action, params || {}, requestId || "");
   }
@@ -1399,7 +1413,7 @@ async function updateSheetShadow(env, job, params) {
 async function backendStatus(env) {
   const [teams, stores, outbox] = await Promise.all([
     env.DB.prepare("SELECT COUNT(*) AS n FROM teams WHERE active=1").first(),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM stores WHERE source_active=1").first(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM stores WHERE source_active=1 AND team_id IN (SELECT team_id FROM teams WHERE active=1)").first(),
     env.DB.prepare(
       "SELECT status,COUNT(*) AS n FROM sync_outbox GROUP BY status ORDER BY status"
     ).all(),
@@ -1450,7 +1464,7 @@ function sameMaster_(existing, store) {
     String(existing.account_name || "") === String(store.account_name || "");
 }
 
-async function handleSheetSnapshot(request, env) {
+async function handleSheetSnapshot(request, env,context) {
   if (request.method !== "POST") return json({ok:false,error:"Method not allowed"},405);
   if (!env.SHEET_SYNC_SECRET) return json({ok:false,error:"SHEET_SYNC_NOT_CONFIGURED"},503);
   if (!env.DB) return json({ok:false,error:"D1_NOT_CONFIGURED"},503);
@@ -1466,7 +1480,7 @@ async function handleSheetSnapshot(request, env) {
   ).bind(String(body.nonce), nonceExpiry, nonceNow.toISOString()).run();
   if (Number(nonceInsert?.meta?.changes || 0) !== 1) throw new HttpError(409,"REPLAYED_SHEET_NONCE");
   const eventId = String(body.eventId || "").trim();
-  const payload = body.payload || {};
+  let payload = body.payload || {};
   if (!eventId) throw new HttpError(400,"BAD_REQUEST","Missing eventId");
   if (payload.complete !== true) throw new HttpError(400,"BAD_REQUEST","Snapshot must be complete");
 
@@ -1493,11 +1507,24 @@ async function handleSheetSnapshot(request, env) {
     } catch {}
   }
 
+  let plan;
+  if(dynamic(env)){
+    if(!context || !policyEnabled(env))throw new HttpError(403,"DISCOVERY_PULL_ONLY");
+    const {results}=await env.DB.prepare("SELECT * FROM teams").all();
+    plan=planTeamRegistry(payload,results,env.TEAM_SPREADSHEET_ID);
+    if(!plan.teams.length || !Array.isArray(payload.reportConfigSets) ||
+       plan.teams.some(t=>!t.stores.length))throw Error("EMPTY_DISCOVERY");
+    const registryIds=plan.teams.map(t=>t.teamId);
+    context.scope={registryIds,ALLOWED_TEAMS:registryIds.join(","),
+      registrySources:new Map(plan.teams.map(t=>[t.teamId,t]))};
+    env={...env,...context.scope};
+    payload=context.payload={...payload,teams:plan.teams};
+  }
   const teamsInput = Array.isArray(payload.teams) ? payload.teams : [];
   const configInput = Array.isArray(payload.reportConfigSets) ? payload.reportConfigSets : [];
   const managedPolicy=policyEnabled(env);
   if(managedPolicy)assertReconcileSnapshot(env,payload);
-  if (!teamsInput.length || teamsInput.length > 20) {
+  if (!teamsInput.length || teamsInput.length > (plan?100:20)) {
     throw new HttpError(400,"BAD_REQUEST","Invalid teams snapshot");
   }
   const scopedTeams = parseAllowlist(env.ALLOWED_TEAMS);
@@ -1514,7 +1541,7 @@ async function handleSheetSnapshot(request, env) {
   const snapshotHash = await hashVersion(JSON.stringify({
     teams: teamsInput, reportConfigSets: configInput,
   }));
-  if (payload.forceReconciliation !== true && latestSnapshot?.payload_json) {
+  if (!plan && payload.forceReconciliation !== true && latestSnapshot?.payload_json) {
     try {
       if (JSON.parse(latestSnapshot.payload_json).snapshotHash === snapshotHash) {
         return json({ok:true,unchanged:true,eventId,generatedAt,storesChanged:0,conflicts:0});
@@ -1841,7 +1868,15 @@ async function handleSheetSnapshot(request, env) {
   );
 
   const statements = [];
+  // Fail the atomic batch if another pull has committed since the plan was built.
+  if(plan) statements.push(env.DB.prepare(
+    `SELECT CASE WHEN (SELECT payload_json FROM sheet_inbound_events ORDER BY received_at DESC LIMIT 1)
+      IS NOT ? THEN json('stale registry') ELSE 1 END`
+  ).bind(latestSnapshot?.payload_json??null));
   let storesChanged = 0;
+  if(plan){
+    statements.push(...registryStatements(env.DB,plan.changes,now));
+  }else{
   const teamsJson = JSON.stringify(normalizedTeams);
   statements.push(env.DB.prepare(
     `UPDATE teams
@@ -1863,6 +1898,7 @@ async function handleSheetSnapshot(request, env) {
         OR teams.source_sheet IS NOT excluded.source_sheet
         OR teams.active IS NOT 1`
   ).bind(teamsJson));
+  }
 
   // Avoid scanning/upserting every store on each scheduled Sheet reconciliation.
   // An unchanged snapshot should produce no store SQL statements.
@@ -2034,6 +2070,9 @@ async function handleSheetSnapshot(request, env) {
     teams:normalizedTeams.length, stores:storeCount,
     configAccounts:normalizedConfig.length, configItems:configItemCount,
     superseded:uniqueSupersedeIds.length,
+    ...(plan?{registry:{eligible:plan.teams.length,changes:plan.changes.filter(c=>c.kind!=="KEEP")
+      .map(({kind,team_id,name,reason})=>({kind,team_id,name,reason})),
+      invalid:payload.inventory.filter(i=>i.state==="invalid").map(i=>({name:i.name,reason:i.reason}))}}:{}),
     snapshotHash, teamHashes, conflicts:conflictedIds.length,
     lwwResolved:mergeAudit.length,
     teamsReconciled:changedTeamIds.size, storesChanged,
@@ -2186,10 +2225,13 @@ async function verifySessionToken(token, secret) {
   return payload;
 }
 
-function enforceScope(env, route) {
+async function enforceScope(env, route) {
+  if(dynamic(env) && route.teamId && !(await env.DB.prepare(
+    "SELECT 1 FROM teams WHERE team_id=? AND active=1"
+  ).bind(route.teamId).first())) throw new HttpError(403,"SCOPE_FORBIDDEN");
   const teams = parseAllowlist(env.ALLOWED_TEAMS);
   const accounts = parseAllowlist(env.ALLOWED_REPORT_ACCOUNTS);
-  if (route.teamId && teams.length && !teams.includes(String(route.teamId))) {
+  if (!dynamic(env) && route.teamId && teams.length && !teams.includes(String(route.teamId))) {
     throw new HttpError(403,"SCOPE_FORBIDDEN","Team is outside the allowed service-token scope");
   }
   if (route.account && accounts.length && !accounts.includes(String(route.account))) {

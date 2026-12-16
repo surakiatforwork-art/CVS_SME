@@ -114,14 +114,15 @@ function dispatch_(action, p, requestId) {
     case 'getPlaces': return getPlaces_(p.sheet);
     case 'markVisited': return markVisited_(p.sheet, p.id, p.baseVersion);
     case 'resetVisitedAll': return resetVisitedAll_(p.sheet);
-    case 'expireVisitsBatch': return expireVisitsBatch_(p.sheet, p.targets);
-    case 'projectCanonicalFields': return projectCanonicalFields_(p.sheet,p.targets);
+    case 'expireVisitsBatch': return expireVisitsBatch_(p.sheet, p.targets,p);
+    case 'projectCanonicalFields': return projectCanonicalFields_(p.sheet,p.targets,p);
     case 'saveNoted': return saveNoted_(p.sheet, p.id, p.noted, p.baseVersion);
     case 'updateRoute': return updateRoute_(p.sheet, p.id, p.route, p.baseVersion);
     case 'updateLocation': return updateLocation_(p.sheet, p.id, p.lat, p.lng, p.baseVersion);
     case 'getReportConfig': return getReportConfig_(p.account);
     case 'getReportConfigMeta': return getReportConfigMeta_(p.account);
     case 'getFreshSheetSnapshot': return buildFreshSheetSnapshot_();
+    case 'getDynamicSheetSnapshot': return buildDynamicSheetSnapshot_();
     case 'saveReportConfigBulk': return saveReportConfigBulk_(p.items || [], requestId, p.baseVersion);
     default: throw new Error('Unknown action: ' + action);
   }
@@ -175,7 +176,9 @@ function fieldMetaIndex_(){
 }
 function recordFieldTime_(team,id,field,version,at) {
   const sh=fieldMetaSheet_(),n=sh.getLastRow();
-  const key=[String(team),String(id),String(field)];
+  const source=getSpreadsheet_().getSheetByName(String(team));
+  const stable=source && typeof source.getSheetId==='function' ? 'gid:'+source.getSheetId() : String(team);
+  const key=[stable,String(id),String(field)];
   if (n>1) {
     const keys=sh.getRange(2,1,n-1,3).getValues();
     for(let i=0;i<keys.length;i++){
@@ -342,8 +345,8 @@ function markVisited_(sheetName, id, baseVersion) {
 
 // Only an explicitly supported project sheet. The signed caller supplies exact old/new
 // versions. Per-row compare-and-set is retry-safe even after a partial response.
-function expireVisitsBatch_(sheetName, targets) {
-  if (!['CVSE25', 'CVSE20', 'CVSE19', 'CVSE21', 'CVSE22', 'CVSE23', 'CVSE26', 'CVSE27', 'CVES27_raw', 'CVSE29', 'CVSE30', 'CVSE24', 'CVSE28'].includes(sheetName) || !Array.isArray(targets) || targets.length<1 || targets.length>8) {
+function expireVisitsBatch_(sheetName, targets,scope) {
+  if (!dynamicScope_(sheetName,scope,['CVSE25', 'CVSE20', 'CVSE19', 'CVSE21', 'CVSE22', 'CVSE23', 'CVSE26', 'CVSE27', 'CVES27_raw', 'CVSE29', 'CVSE30', 'CVSE24', 'CVSE28']) || !Array.isArray(targets) || targets.length<1 || targets.length>8) {
     return {ok:false,error:'EXPIRY_SCOPE_REJECTED'};
   }
   const today=Utilities.formatDate(new Date(),BRIDGE.TIMEZONE,'yyyy-MM-dd');
@@ -358,7 +361,7 @@ function expireVisitsBatch_(sheetName, targets) {
     }
     ids.add(t.id);
   }
-  const s=sheet_(sheetName),m=headerMap_(s);
+  const s=checkedSheet_(sheetName,scope),m=headerMap_(s);
   const cId=must_(m,['list','id']),cVisited=must_(m,['visited','visit','done']);
   const cLast=must_(m,['lastvisiteddate','last_visited_date','visited_date','last_visit_date']);
   const n=Math.max(0,s.getLastRow()-BRIDGE.DATA_START_ROW+1);
@@ -410,9 +413,9 @@ function fieldReconcileReady_(s){
    pick_(m,['route','rount','route_no','route_number','routeno','รูท','เส้นทาง'])&&
    pick_(m,['location','latlng','lat_lng']));
 }
-function projectCanonicalFields_(sheetName,targets){
- if(!['CVSE25', 'CVSE20', 'CVSE19', 'CVSE21', 'CVSE22', 'CVSE23', 'CVSE26', 'CVSE27', 'CVES27_raw', 'CVSE29', 'CVSE30', 'CVSE24', 'CVSE28'].includes(sheetName)||!Array.isArray(targets)||targets.length<1||targets.length>5)return {ok:false,error:'FIELD_POLICY_SCOPE_REJECTED'};
- const s=sheet_(sheetName),m=headerMap_(s);
+function projectCanonicalFields_(sheetName,targets,scope){
+ if(!dynamicScope_(sheetName,scope,['CVSE25', 'CVSE20', 'CVSE19', 'CVSE21', 'CVSE22', 'CVSE23', 'CVSE26', 'CVSE27', 'CVES27_raw', 'CVSE29', 'CVSE30', 'CVSE24', 'CVSE28'])||!Array.isArray(targets)||targets.length<1||targets.length>5)return {ok:false,error:'FIELD_POLICY_SCOPE_REJECTED'};
+ const s=checkedSheet_(sheetName,scope),m=headerMap_(s);
  if(!fieldReconcileReady_(s))return {ok:false,error:'FIELD_POLICY_SCHEMA_MISSING'};
  const cId=must_(m,['list','id']),cVisited=must_(m,['visited','visit','done']),cLast=must_(m,['lastvisiteddate','last_visited_date','visited_date','last_visit_date']);
  const columns={noted:must_(m,['noted']),route:must_(m,['route','rount','route_no','route_number','routeno','รูท','เส้นทาง']),location:must_(m,['location','latlng','lat_lng'])};
@@ -584,8 +587,8 @@ function saveReportConfigBulk_(items, requestId, baseVersion) {
   return {ok:true,count:normalizedItems.length,version:targetVersion,requestId:str_(requestId)};
 }
 
-function freshStoresForSnapshot_(sheet) {
-  const m = headerMap_(sheet);
+function freshStoresForSnapshot_(sheet, capturedRows, capturedHeader) {
+  const m = capturedHeader || headerMap_(sheet);
   const cId = must_(m,['list','id']);
   const cName = must_(m,['name']);
   const cLoc = must_(m,['location','latlng','lat_lng']);
@@ -600,7 +603,7 @@ function freshStoresForSnapshot_(sheet) {
   const lastRow = sheet.getLastRow();
   const lastCol = sheet.getLastColumn();
   if (lastRow < BRIDGE.DATA_START_ROW) return [];
-  const values = sheet.getRange(
+  const values = capturedRows || sheet.getRange(
     BRIDGE.DATA_START_ROW,1,lastRow-BRIDGE.DATA_START_ROW+1,lastCol
   ).getValues();
   return values.map(row => {
@@ -662,7 +665,7 @@ function buildFreshSheetSnapshot_() {
       name:s.getName(),
       fieldReconcileReady:fieldReconcileReady_(s),
       stores:freshStoresForSnapshot_(s).map(store=>({
-        ...store,fieldMeta:fieldTimes[s.getName()+'|'+store.id]||{}
+        ...store,fieldMeta:(typeof s.getSheetId==='function' && fieldTimes['gid:'+s.getSheetId()+'|'+store.id])||fieldTimes[s.getName()+'|'+store.id]||{}
       }))
     }));
   return {
@@ -794,4 +797,85 @@ function runMutation_(action, params, requestId) {
     }
     return result;
   });
+}
+
+// Versioned read-only discovery; legacy getFreshSheetSnapshot is unchanged.
+function dynamicScope_(name,p,legacy){
+  if(!p || (p.sourceSheetId==null && p.spreadsheetId==null)) return legacy.includes(name);
+  return !!(p.spreadsheetId && p.sourceSheetId!=null && !excludedTeam_(name));
+}
+function excludedTeam_(name){
+  return /^__|(?:^|[ _-])(backup|archive|template|copy|สำรอง|สำเนา)(?:$|[ _-])/i.test(name);
+}
+function checkedSheet_(name,p){
+  const s=sheet_(name);
+  if(p && p.sourceSheetId!=null){
+    const m=headerMap_(s);
+    if(getSpreadsheet_().getId()!==p.spreadsheetId || String(s.getSheetId())!==p.sourceSheetId ||
+       s.getName()!==name || !fieldReconcileReady_(s) || !pick_(m,['account']) ||
+       !pick_(m,['number','branch','branch_number','store_no']) ||
+       !pick_(m,['account_name','accountname','store_name','branch_name'])) throw Error('DYNAMIC_SCOPE_CHANGED');
+  }
+  return s;
+}
+function buildDynamicSheetSnapshot_() {
+  const ss = getSpreadsheet_();
+  const inventory = [], teams = [];
+  const fieldTimes = fieldMetaIndex_();
+  const sheets = ss.getSheets();
+  const signature = list=>JSON.stringify(list.map(s=>[String(s.getSheetId()),s.getName(),s.isSheetHidden()]));
+  const initialSignature=signature(sheets);
+  for (const s of sheets) {
+    const name = s.getName();
+    const sourceSheetId = String(s.getSheetId());
+    const item = {sourceSheetId, name, state:'ignored'};
+    inventory.push(item);
+    if (name.indexOf('__') === 0) { item.state='internal'; continue; }
+    if (s.isSheetHidden()) { item.state='hidden'; continue; }
+    if (excludedTeam_(name)) continue;
+    // Do not swallow read errors: a failed inventory is not a complete snapshot.
+    const m = headerMap_(s);
+    const idCol = pick_(m,['list','id']);
+    const nameCol = pick_(m,['name']);
+    const locCol = pick_(m,['location','latlng','lat_lng']);
+    const visitCol = pick_(m,['visited','visit','done']);
+    if (!idCol && !nameCol && !locCol && !visitCol) continue;
+    if (!(idCol && nameCol && locCol && visitCol && fieldReconcileReady_(s) &&
+          pick_(m,['account']) && pick_(m,['number','branch','branch_number','store_no']) &&
+          pick_(m,['account_name','accountname','store_name','branch_name']))) {
+      item.state='invalid'; item.reason='SCHEMA_MISSING'; continue;
+    }
+    // Use one captured set of store rows for both validation and normalization.
+    const n = Math.max(0,s.getLastRow()-BRIDGE.DATA_START_ROW+1);
+    const rows = n ? s.getRange(BRIDGE.DATA_START_ROW,1,n,s.getLastColumn()).getValues() : [];
+    // Pre-filled list numbers and default unchecked visit cells are not stores.
+    if (rows.some(row => {
+      const id=str_(row[idCol-1]), label=str_(row[nameCol-1]);
+      if(id && label) return false;
+      return row.some((v,i)=>str_(v)!=='' && !(i===idCol-1 && /^\d+$/.test(id)) &&
+        !(i===visitCol-1 && (v===false || str_(v)==='0')));
+    })) {
+      item.state='invalid'; item.reason='INCOMPLETE_STORE_ROW'; continue;
+    }
+    const stores = freshStoresForSnapshot_(s,rows,m);
+    const seen = new Set();
+    let duplicate=false;
+    for(const r of stores) {
+      if(!r.id || !r.name || seen.has(r.id)) { duplicate=true; break; }
+      seen.add(r.id);
+    }
+    if(!stores.length) { item.state='invalid'; item.reason='EMPTY_TEAM'; continue; }
+    if(duplicate) { item.state='invalid'; item.reason='DUPLICATE_STORE_ID'; continue; }
+    item.state='eligible';
+    teams.push({teamId:name,name,sourceSheetId,fieldReconcileReady:true,
+      stores:stores.map(store=>({...store,fieldMeta:fieldTimes['gid:'+sourceSheetId+'|'+store.id]||{},legacyMeta:fieldTimes[name+'|'+store.id]||{}}))});
+  }
+  // Do not create missing report metadata during discovery.
+  if(!ss.getSheetByName(BRIDGE.REPORT_CONFIG_SHEET)) throw new Error('DYNAMIC_REPORT_CONFIG_MISSING');
+  const reportConfigSets=freshReportConfigSetsForSnapshot_();
+  // A tab created, deleted, hidden or renamed mid-read requires a fresh snapshot.
+  if(initialSignature!==signature(ss.getSheets())) throw new Error('DYNAMIC_INVENTORY_CHANGED');
+  return {complete:true,teamDiscoveryVersion:1,spreadsheetId:ss.getId(),
+    visitExpiryBatchVersion:1,fieldReconcileVersion:1,generatedAt:new Date().toISOString(),
+    inventory,teams,reportConfigSets};
 }

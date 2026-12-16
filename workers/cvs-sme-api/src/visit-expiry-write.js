@@ -23,7 +23,9 @@ async function queueAllTeams(env,policy,now,hashVersion,bridgeReady){
  const teams=await scanExpiryTeams(env,policy,now),summary=aggregateExpiry(policy,teams);
  if(!bridgeReady)return {...summary,deferred:"BRIDGE_NOT_READY"};
  if(!policy.continuous)return {...summary,deferred:"ALL_REQUIRES_CONTINUOUS"};
- const busy=await env.DB.prepare("SELECT 1 AS busy FROM sync_outbox WHERE status IN "+pending+" LIMIT 1").first();
+ const busy=await q(env.DB,"SELECT 1 AS busy FROM sync_outbox WHERE status IN "+pending+
+   (env.registryIds?" AND (team_id IS NULL OR team_id='' OR team_id IN (SELECT value FROM json_each(?)))":"")+" LIMIT 1",
+   ...(env.registryIds?[JSON.stringify(env.registryIds)]:[])).first();
  if(busy)return {...summary,deferred:"OUTBOX_BUSY"};
  // One grouped query for the latest batch gates of every configured team.
  const {results=[]}=await q(env.DB,
@@ -64,7 +66,9 @@ export async function queueExpiredVisits(env, now, hashVersion, bridgeReady) {
  const summary={...summarizeVisitExpiry(results,policy,now),mode:"ON",queued:0};
  if(!bridgeReady)return {...summary,deferred:"BRIDGE_NOT_READY"};
  // No new automated writes while any ordinary or older expiry work is awaiting projection.
- const busy=await env.DB.prepare("SELECT 1 AS busy FROM sync_outbox WHERE status IN "+pending+" LIMIT 1").first();
+ const busy=await q(env.DB,"SELECT 1 AS busy FROM sync_outbox WHERE status IN "+pending+
+   (env.registryIds?" AND (team_id IS NULL OR team_id='' OR team_id IN (SELECT value FROM json_each(?)))":"")+" LIMIT 1",
+   ...(env.registryIds?[JSON.stringify(env.registryIds)]:[])).first();
  if(busy)return {...summary,deferred:"OUTBOX_BUSY"};
  const dead=await q(env.DB,"SELECT 1 AS blocked FROM sync_outbox WHERE team_id=? AND action='expireVisit' AND status='dead' LIMIT 1",policy.teamId).first();
  if(dead)return {...summary,deferred:"EXPIRY_CONFLICT"};
@@ -113,7 +117,7 @@ export async function projectExpiryPrefix(env, first, due, forceDue, bridgeCall,
  // OFF stops new writes but intentionally drains already-committed expiry work.
  // Never leapfrog a non-expiry job, a backoff, or a different team.
  const teamId=String(first.team_id||"");
- if(!supportedExpiryTeam(teamId))throw Error("EXPIRY_SCOPE_REJECTED");
+ if(!(env.registryIds?.includes(teamId)??supportedExpiryTeam(teamId)))throw Error("EXPIRY_SCOPE_REJECTED");
  const {results=[]}=await q(env.DB,
    "SELECT id,action,team_id,store_id,request_id,payload_json,attempt_count,next_attempt_at FROM sync_outbox WHERE status IN ('pending','error') ORDER BY id LIMIT ?",MAX_BATCH).all();
  const group=[];
