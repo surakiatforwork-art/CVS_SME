@@ -343,7 +343,7 @@ function markVisited_(sheetName, id, baseVersion) {
 // Only an explicitly supported project sheet. The signed caller supplies exact old/new
 // versions. Per-row compare-and-set is retry-safe even after a partial response.
 function expireVisitsBatch_(sheetName, targets) {
-  if (!['CVSE25', 'CVSE20', 'CVSE19', 'CVSE21', 'CVSE22', 'CVSE23', 'CVSE26', 'CVSE27', 'CVSE29', 'CVSE30', 'CVSE24', 'CVSE28'].includes(sheetName) || !Array.isArray(targets) || targets.length<1 || targets.length>8) {
+  if (!['CVSE25', 'CVSE20', 'CVSE19', 'CVSE21', 'CVSE22', 'CVSE23', 'CVSE26', 'CVSE27', 'CVES27_raw', 'CVSE29', 'CVSE30', 'CVSE24', 'CVSE28'].includes(sheetName) || !Array.isArray(targets) || targets.length<1 || targets.length>8) {
     return {ok:false,error:'EXPIRY_SCOPE_REJECTED'};
   }
   const today=Utilities.formatDate(new Date(),BRIDGE.TIMEZONE,'yyyy-MM-dd');
@@ -411,7 +411,7 @@ function fieldReconcileReady_(s){
    pick_(m,['location','latlng','lat_lng']));
 }
 function projectCanonicalFields_(sheetName,targets){
- if(!['CVSE25', 'CVSE20', 'CVSE19', 'CVSE21', 'CVSE22', 'CVSE23', 'CVSE26', 'CVSE27', 'CVSE29', 'CVSE30', 'CVSE24', 'CVSE28'].includes(sheetName)||!Array.isArray(targets)||targets.length<1||targets.length>5)return {ok:false,error:'FIELD_POLICY_SCOPE_REJECTED'};
+ if(!['CVSE25', 'CVSE20', 'CVSE19', 'CVSE21', 'CVSE22', 'CVSE23', 'CVSE26', 'CVSE27', 'CVES27_raw', 'CVSE29', 'CVSE30', 'CVSE24', 'CVSE28'].includes(sheetName)||!Array.isArray(targets)||targets.length<1||targets.length>5)return {ok:false,error:'FIELD_POLICY_SCOPE_REJECTED'};
  const s=sheet_(sheetName),m=headerMap_(s);
  if(!fieldReconcileReady_(s))return {ok:false,error:'FIELD_POLICY_SCHEMA_MISSING'};
  const cId=must_(m,['list','id']),cVisited=must_(m,['visited','visit','done']),cLast=must_(m,['lastvisiteddate','last_visited_date','visited_date','last_visit_date']);

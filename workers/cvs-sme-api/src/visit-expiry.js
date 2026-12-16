@@ -1,7 +1,7 @@
 // Shared visit expiry policy and observation. This module only reads.
 const DAY_MS = 86400000;
 export const PILOT_TEAM = "CVSE20";
-export const SUPPORTED_TEAMS = Object.freeze(["CVSE25", "CVSE20", "CVSE19", "CVSE21", "CVSE22", "CVSE23", "CVSE26", "CVSE27", "CVSE29", "CVSE30", "CVSE24", "CVSE28"]);
+export const SUPPORTED_TEAMS = Object.freeze(["CVSE25", "CVSE20", "CVSE19", "CVSE21", "CVSE22", "CVSE23", "CVSE26", "CVSE27", "CVES27_raw", "CVSE29", "CVSE30", "CVSE24", "CVSE28"]);
 export function supportedExpiryTeam(team){return SUPPORTED_TEAMS.includes(team);}
 
 export const VISIT_EXPIRY_SELECT = [
