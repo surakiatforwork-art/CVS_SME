@@ -1,0 +1,44 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const api=require('../Tools/cvs-ghost-push.js');
+const r={placeId:'7',sheetName:'T1',account:'7-ELEVEN',branchCode:'00497',branchName:'กฤษดานคร & # +',reportText:'\nรายงาน + % & # 🟢\n',reportDateISO:'2026-12-21'};
+const p={id:'7',account:'7-ELEVEN',number:'497',account_name:r.branchName,lat:13.85,lng:100.4};
+for(const source of ['phantom-cvs','sme-cvs']){
+ const plan=api.prepare(source,r,p,true),u=new URL(plan.url.split('#')[0]);
+ assert.equal(plan.fallback,false);assert.ok(plan.url.endsWith('#Intent;scheme=ghostpush;package=com.phantom.ghostpush;end'));
+ for(const [key,value] of Object.entries({v:'1',source,text:r.reportText,lat:'13.85',lng:'100.4',account:r.account,branchCode:'00497',shopName:r.branchName,date:r.reportDateISO}))assert.equal(u.searchParams.get(key),value,key);
+ const overhead=api.prepare(source,{...r,reportText:'x'},p,true).url.length-1;
+ assert.equal(api.prepare(source,{...r,reportText:'x'.repeat(6000-overhead)},p,true).url.length,6000);
+ const long=api.prepare(source,{...r,reportText:'x'.repeat(6001-overhead)},p,true);
+ assert.equal(long.fallback,true);assert.equal(new URL(long.url.split('#')[0]).searchParams.has('text'),false);
+ assert.ok(api.prepare(source,{...r,branchName:'x'.repeat(7000)},{...p,account_name:'x'.repeat(7000)},true).error);
+}
+assert.ok(api.prepare('phantom-cvs',r,p,false).error);
+assert.ok(api.prepare('phantom-cvs',r,{...p,lat:''},true).error);
+assert.ok(api.prepare('phantom-cvs',r,{...p,lng:181},true).error);
+assert.ok(api.prepare('phantom-cvs',r,{...p,lat:NaN},true).error);
+assert.deepEqual(api.coordinates({location:'13.85, 100.4'}),{lat:13.85,lng:100.4});
+assert.equal(api.findStore([p,p],r),null);
+assert.equal(api.findStore([{...p,number:'999'}],r),null);
+assert.equal(api.findStore([p],{...r,placeId:'wrong'}),null);
+assert.equal(api.findStore([p],{...r,placeId:''}),p);
+for(const [a,b] of [['BIGCMINI','MINI BIG C'],['LOTUS GO FRESH',"LOTUS'S GO FRESH"]])assert.ok(api.prepare('sme-cvs',{...r,account:b,branchCode:'497'},{...p,account:a},true).url);
+const html=fs.readFileSync(require('node:path').join(__dirname,'../index.html'),'utf8');
+const settings=html.slice(html.indexOf('  function loadSettings_(){'),html.indexOf('  function openSettings(){'));
+const mem=new Map(),ctx={SETTINGS_KEY:'key',normalizeStoreCopyFields_:()=>({account:true,number:true,name:true}),localStorage:{getItem:k=>mem.get(k),setItem:(k,v)=>mem.set(k,v)}};
+vm.createContext(ctx);vm.runInContext(settings+'\nvar SETTINGS=loadSettings_();',ctx);
+assert.equal(ctx.SETTINGS.ghostPushReport,false);
+vm.runInContext('saveSettings_({...SETTINGS,ghostPushReport:true,saveAndVisit:true}); SETTINGS=loadSettings_();',ctx);
+assert.equal(ctx.SETTINGS.ghostPushReport,true);assert.equal(ctx.SETTINGS.saveAndVisit,true);
+vm.runInContext('saveSettings_({...SETTINGS,ghostPushReport:false}); SETTINGS=loadSettings_();',ctx);
+assert.equal(ctx.SETTINGS.ghostPushReport,false);assert.equal(ctx.SETTINGS.saveAndVisit,true);
+console.log('Ghost Push unit PASS: both sources, encoding, exact 6000 boundary, oversized metadata, missing/invalid coordinates, Android gating, store identity, legacy aliases, settings persistence');
+
+const handler=html.slice(html.indexOf('  function handleReportCopiedMessage_('),html.indexOf('  function renderFromCacheIfAny_('));
+let saves=0,visits=0,history=0,valid=true;
+const store={id:'7',visited:false},c={window:{},SETTINGS:{saveAndVisit:false},CURRENT_SHEET:'T1',PLACES:[store],PENDING:new Set(),ensureHistoryExistsFromPayload_:()=>history++,resolveSafeReportCopyContext_:()=>({placeId:'7',sheetName:'T1'}),persistReportNotedFromPayload_:()=>{saves++;return valid;},applyOptimisticVisited_:()=>({sheet:'T1'}),commitVisited_:()=>{visits++;return true;}};
+vm.createContext(c);vm.runInContext(handler,c);
+assert.equal(c.window.PTCommitReportCopy({}),true);assert.equal(saves,1);assert.equal(visits,0);
+c.SETTINGS.saveAndVisit=true;assert.equal(c.window.PTCommitReportCopy({}),true);assert.equal(visits,1);
+store.visited=true;assert.equal(c.window.PTCommitReportCopy({}),true);assert.equal(visits,1);
+valid=false;assert.equal(c.window.PTCommitReportCopy({}),false);assert.equal(visits,1);assert.equal(history,4);
+console.log('Original parent copy handler PASS: save, optional Visited, already-visited, failed save');

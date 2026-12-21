@@ -926,6 +926,7 @@
     <div id="historySheetActions">
       <button type="button" data-history-action="line"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/></svg> COPY ไป LINE</button>
       <button type="button" data-history-action="copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/></svg> คัดลอกข้อความอย่างเดียว</button>
+      <button type="button" data-history-action="ghostpush"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 9-18 9 4-9zM7 12h14"/></svg> ส่งไปยัง Ghost Push</button>
       <button type="button" data-history-action="preview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM8 12h8m-8 4h8"/></svg> ดูข้อความ Report</button>
       <button type="button" data-history-action="delete" class="history-danger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15"/></svg> ลบรายการนี้</button>
     </div>
@@ -2457,21 +2458,25 @@
     }
   }
 
-  function notifyParentReportCopied(){
-    if (!EMBED) return;
-    queueEmbeddedNotedOutbox();
-    const payload = {
+  function reportCopyPayload_(text){
+    return {
       placeId: String((embedPrefillContext && embedPrefillContext.placeId) || "").trim(),
       reportToken: String((embedPrefillContext && embedPrefillContext.reportToken) || "").trim(),
       sheetName: String((embedPrefillContext && embedPrefillContext.sheetName) || "").trim(),
       copiedAt: Date.now(),
       reportDateISO: reportDate.value || todayISO(),
-      reportText: preview.textContent || buildReportText(),
+      reportText: text,
       account: safeText(account.value).trim(),
       branchCode: safeText(branchCode.value).trim(),
       branchName: safeText(branchName.value).trim(),
       noted: buildNotedPayloadForParent()
     };
+  }
+
+  function notifyParentReportCopied(preparedPayload){
+    if (!EMBED) return;
+    queueEmbeddedNotedOutbox();
+    const payload = preparedPayload || reportCopyPayload_(preview.textContent || buildReportText());
     // Complete durable parent writes before an external app can suspend this page.
     try{
       if (typeof window.parent.PTCommitReportCopy === "function"){
@@ -3144,6 +3149,7 @@
       }else if(action==="delete"){
         closeHistorySheet_();
         openConfirm("ยืนยันลบรายการ",[item.account,item.branchCode,item.branchName].join(" ")+"\nต้องการลบประวัติรายการนี้ใช่ไหม?",()=>deleteHistoryEntry(item.id));
+      }else if(action==="ghostpush"){ sendGhostPush_(item);
       }else if(action==="copy" || action==="line"){ copyHistoryFromSheet_(item,action==="line"); }
     });
     $("historyPreviewBack").addEventListener("click",()=>{
@@ -3184,6 +3190,59 @@
     if (!branchCode.value.trim()) missing.push("รหัสสาขา");
     if (!branchName.value.trim()) missing.push("ชื่อสาขา");
     return missing;
+  }
+
+  function ghostPushEnabled_(){
+    try{return EMBED && typeof parent.PTGhostPushEnabled==='function' && parent.PTGhostPushEnabled();}catch(_){return false;}
+  }
+  window.__PT_SYNC_GHOST_PUSH = function(){
+    btnCopyOnly.textContent = ghostPushEnabled_() ? 'Ghost Push' : 'COPY';
+  };
+
+  function prepareGhostPush_(report,fromHistory){
+    if(!/Android/i.test(navigator.userAgent))return {error:'Ghost Push ใช้งานบน Android เท่านั้น'};
+    try{
+      if(typeof parent.PTPrepareGhostPush==='function')return parent.PTPrepareGhostPush(report,fromHistory,window);
+    }catch(_){}
+    return {error:'เปิดรายงานจาก CVS ก่อนส่ง Ghost Push'};
+  }
+  function navigateGhostPush_(url){ window.top.location.href=url; }
+  let ghostPushBusy=false;
+  async function sendGhostPush_(item){
+    if(ghostPushBusy || historyCopyBusy)return;
+    ghostPushBusy=true;
+    const fromHistory=!!item;
+    const buttons=fromHistory?Array.from($('historyActionSheet').querySelectorAll('[data-history-action]')):[btnCopyOnly,btnCopy];
+    buttons.forEach(b=>b.disabled=true);
+    function fail(message){
+      setStatus('err',message);showToast(message);
+      if(fromHistory){$('historySheetMessage').textContent=message;$('historySheetMessage').hidden=false;}
+    }
+    try{
+      if(!fromHistory)updatePreview();
+      const report=item || reportCopyPayload_(preview.textContent || buildReportText());
+      let plan=prepareGhostPush_(report,fromHistory);
+      if(plan.error){fail(plan.error);return;}
+      if(plan.fallback){
+        if(!await copyToClipboard(report.reportText)){fail('คัดลอกรายงานไม่สำเร็จ จึงยังไม่ได้ส่ง Ghost Push');return;}
+        if(!fromHistory){
+          updatePreview();
+          const current=reportCopyPayload_(preview.textContent || buildReportText());
+          if(current.reportToken!==report.reportToken||current.reportText!==report.reportText||JSON.stringify(current.noted)!==JSON.stringify(report.noted)){fail('รายงานเปลี่ยนแปลง กรุณากดส่งอีกครั้ง');return;}
+        }else if(historySheetId!==item.id){return;}
+        const latest=prepareGhostPush_(report,fromHistory);
+        if(latest.error||latest.url!==plan.url){fail(latest.error||'ข้อมูลร้านเปลี่ยนแปลง กรุณากดส่งอีกครั้ง');return;}
+      }
+      if(!fromHistory){
+        addHistoryEntry(report.reportText);
+        saveFormState();
+        if(notifyParentReportCopied(report)!==true){fail('ยังยืนยันการบันทึกไม่ได้ กรุณาลองอีกครั้งก่อนเปิด Ghost Push');return;}
+      }else{closeHistorySheet_();}
+      const message=plan.fallback?'รายงานยาวเกิน 6,000 ตัวอักษร คัดลอกข้อความแล้ว ส่งเฉพาะข้อมูลร้านไป Ghost Push':'เปิด Ghost Push';
+      setStatus('ok',message);showToast(message);
+      navigateGhostPush_(plan.url);
+    }catch(_){fail('เปิด Ghost Push ไม่สำเร็จ กรุณาลองอีกครั้ง');}
+    finally{ghostPushBusy=false;buttons.forEach(b=>b.disabled=false);}
   }
 
   async function doCopy({ openLine = true } = {}){
@@ -3468,7 +3527,8 @@
   }, true);
 
   btnCopy.addEventListener("click", () => doCopy({ openLine: true }));
-  btnCopyOnly.addEventListener("click", () => doCopy({ openLine: false }));
+  btnCopyOnly.addEventListener("click", () => ghostPushEnabled_() ? sendGhostPush_() : doCopy({ openLine: false }));
+  window.__PT_SYNC_GHOST_PUSH();
   btnSave.addEventListener("click", doSave);
   btnSummary.addEventListener("click", doSummary);
   if (btnHistorySummary) btnHistorySummary.addEventListener("click", doSummary);

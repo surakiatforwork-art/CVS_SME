@@ -10,9 +10,10 @@ const section=(a,b)=>{const i=index.indexOf(a),j=index.indexOf(b,i+1);assert.ok(
 const overlay=section('<div id="historyOverlay"','<div id="setOverlay"');
 const style=section('<style>','</style>')+'</style>';
 const actions=section('  function openReportHistory(){','  function getReportDoc(){');
-const shell='<!doctype html><html lang="th" data-cvs-view="main"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script src="/Tools/cvs-appearance.js"></script>'+style+'<link rel="stylesheet" href="/Tools/cvs-appearance.css"></head><body><button id="mapHistoryFab">History</button>'+overlay+'<script>var $=id=>document.getElementById(id),CONFIG={REPORT_PATH:"Tools/Report.html"};function setReportOverlayLoading_(id,on){$(id).querySelector(".rep-modal").classList.toggle("is-loading",on)}'+actions+'</script></body></html>';
-const origin='http://localhost:8497',browser=await chromium.launch({headless:true});
-const context=await browser.newContext({viewport:{width:390,height:844},timezoneId:'Asia/Bangkok'});
+const ghostBridge=section('  window.PTGhostPushEnabled =','  function attachCopyHistoryHookOnce(){');
+const shell='<!doctype html><html lang="th" data-cvs-view="main"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script src="/Tools/cvs-appearance.js"></script><script src="/Tools/cvs-ghost-push.js"></script>'+style+'<link rel="stylesheet" href="/Tools/cvs-appearance.css"></head><body><button id="mapHistoryFab">History</button>'+overlay+'<script>var $=id=>document.getElementById(id),CONFIG={REPORT_PATH:"Tools/Report.html"};function setReportOverlayLoading_(id,on){$(id).querySelector(".rep-modal").classList.toggle("is-loading",on)}'+actions+';var SETTINGS={ghostPushReport:false},ghostNavigations=[];function getPlacesSnapshotForSheet_(s){return s==="FIXTURE"?JSON.parse(localStorage.getItem("PT_REPORT_HISTORY_V1")).map(e=>({id:e.placeId,account:e.account,number:e.branchCode,account_name:e.branchName,lat:13.8,lng:100.4})):[]}'+ghostBridge+'</script></body></html>';
+const origin='http://localhost:8497',browser=await chromium.launch({headless:true,channel:process.env.PLAYWRIGHT_CHANNEL||undefined});
+const context=await browser.newContext({viewport:{width:390,height:844},timezoneId:'Asia/Bangkok',userAgent:'Mozilla/5.0 (Linux; Android 15) Chrome/140 Mobile'});
 const page=await context.newPage(),errors=[],external=[];
 const fixture=[
  ['A','7-ELEVEN','14285','สาขาตลาดประชานิเวศน์','2026-12-08T17:40:00+07:00'],
@@ -41,7 +42,7 @@ await page.route('**/*',async route=>{
  if(url.origin!==origin){external.push(url.pathname);return route.abort()}
  if(url.pathname==='/')return route.fulfill({contentType:'text/html; charset=utf-8',body:shell});
  if(!url.pathname.startsWith('/Tools/'))return route.abort();
- try{return route.fulfill({contentType:url.pathname.endsWith('.js')?'text/javascript; charset=utf-8':url.pathname.endsWith('.css')?'text/css; charset=utf-8':'text/html; charset=utf-8',body:fs.readFileSync(resolve(root,url.pathname.slice(1)))})}catch{return route.fulfill({status:404,body:''})}
+ try{return route.fulfill({contentType:url.pathname.endsWith('.js')?'text/javascript; charset=utf-8':url.pathname.endsWith('.css')?'text/css; charset=utf-8':'text/html; charset=utf-8',body:url.pathname==='/Tools/Report.html'?fs.readFileSync(resolve(root,url.pathname.slice(1)),'utf8').replace('window.top.location.href=url;','window.parent.ghostNavigations.push(url);'):fs.readFileSync(resolve(root,url.pathname.slice(1)))})}catch{return route.fulfill({status:404,body:''})}
 });
 const ui=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('PT_REPORT_UI_V1')));
 const data=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('PT_REPORT_HISTORY_V1')));
@@ -57,6 +58,18 @@ const open=async()=>{await page.locator('#mapHistoryFab').click();await waitForR
 try{
  await page.goto(origin);await open();
  assert.equal(await frame.locator('.histItem').count(),5);
+ const beforeGhost=await data();
+ await row('A').locator('.history-more').click();
+ await frame.locator('[data-history-action="ghostpush"]').click();
+ await frame.locator('dialog[open]').waitFor({state:'hidden'});
+ assert.deepEqual(await data(),beforeGhost);
+ const ghost=await page.evaluate(()=>ghostNavigations[0]);
+ const params=new URL(ghost.split('#')[0]).searchParams;
+ assert.equal(params.get('text'),fixture[0].reportText);
+ assert.equal(params.get('date'),fixture[0].reportDateISO);
+ assert.equal(params.get('lat'),'13.8');
+ console.log('Ghost Push history PASS: toggle off, stored text/date, no history mutation');
+
  await owner('all',['D','E']);await count(2);
  if(process.env.CVS_HISTORY_SCREENSHOT){
   await page.waitForTimeout(350);

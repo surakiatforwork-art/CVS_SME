@@ -10,9 +10,10 @@ const {chromium}=require(process.env.PLAYWRIGHT_PATH || 'playwright');
 const index=readFileSync(join(root,'index.html'),'utf8');
 const section=(a,b)=>index.slice(index.indexOf(a),index.indexOf(b,index.indexOf(a)));
 const overlay=section('<div id="repOverlay"','<div id="historyOverlay"');
+const ghostBridge=section('  window.PTGhostPushEnabled =','  function attachCopyHistoryHookOnce(){');
 const logic=section('  function reportRequestCurrent_','  function openReportHistory()');
 const realHelpers=section('  function reportNotedDefaults_','  function reportRequestCurrent_');
-const fixture=`<!doctype html><meta charset="utf-8">${overlay}<script>
+const fixture=`<!doctype html><meta charset="utf-8">${overlay}<script src="/Tools/cvs-ghost-push.js"></script><script>
 var $=id=>document.getElementById(id);
 var CURRENT_SHEET='TEAM-A', REPORT_OPEN_REQUEST_ID=0, REPORT_SESSION=null, REPORT_CTX=null, REPORT_PREFILL_ACKED=false;
 var REPORT_FRAME_READY=false, REPORT_TRIMMED=false, REPORT_EMBED_PATCHED=false, REPORT_COPY_HOOKED=false;
@@ -25,6 +26,8 @@ var config={ok:true,version:1,items:[
 {kind:'promotion',id:'promo2',active:true,sort:2,data:{label:'Promo 2'}}]};
 var A={id:'A',name:'A',account:'7-ELEVEN',number:'1',account_name:'A',noted:JSON.stringify({note:'saved A',issue:'saved issue',skuChecks:{sku1:true},orderQuantities:{sku1:6},summarySelections:{summary1:true},promotionMediaSelections:{promo1:true},reportDateISO:'2001-01-01'})};
 var B={id:'B',name:'B',account:'7-ELEVEN',number:'2',account_name:'B',noted:JSON.stringify({note:'saved B',skuChecks:{sku2:true}})};
+A.lat=13.8;A.lng=100.4;B.lat=13.9;B.lng=100.5;
+var SETTINGS={ghostPushReport:false,saveAndVisit:false},ghostCommits=[],ghostNavigations=[],ghostClipboard=[],ghostCommitOK=true;
 var localPlaces=[A,B], remotePlaces=[A,B], pending={}, configOK=true, remoteOK=true, hold=null, messages=[], seq=0, reads=0;
 function getReportSession_(){return REPORT_SESSION;}
 function buildReportSession_(p,s){return {token:'token'+(++seq),placeId:p.id,sheetName:s,account:p.account,branchCode:p.number,branchName:p.account_name};}
@@ -40,6 +43,9 @@ function getReportDoc(){return $('repFrame').contentDocument;}
 function sleep_(ms){return new Promise(r=>setTimeout(r,5));}
 function showToast(m){messages.push(m);}
 function tryTrimReportUI(){} function patchReportEmbedStorageOnce(){} function attachCopyHistoryHookOnce(){} function unlockReportFields_(){}
+function resolveSafeReportCopyContext_(report){const s=REPORT_SESSION;return s&&report.reportToken===s.token&&report.placeId===s.placeId&&report.sheetName===s.sheetName&&payloadMatchesPlaceContext_(report,localPlaces.find(p=>p.id===s.placeId))?s:null;}
+window.PTCommitReportCopy=payload=>{ghostCommits.push({payload,visit:SETTINGS.saveAndVisit});return ghostCommitOK;};
+${ghostBridge}
 ${realHelpers}
 ${logic}
 </script>`;
@@ -47,12 +53,13 @@ const server=createServer((req,res)=>{
  const path=new URL(req.url,'http://localhost').pathname;
  if(path==='/'){res.setHeader('content-type','text/html; charset=utf-8');res.end(fixture);return;}
  if(!path.startsWith('/Tools/')){res.writeHead(404);res.end();return;}
- try{res.setHeader('content-type',path.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8');res.end(readFileSync(join(root,path.slice(1))));}catch{res.writeHead(404);res.end();}
+ try{res.setHeader('content-type',path.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8');let body=readFileSync(join(root,path.slice(1)));if(path==='/Tools/Report.html')body=body.toString().replace('window.top.location.href=url;', 'window.parent.ghostNavigations.push(url);');res.end(body);}catch{res.writeHead(404);res.end();}
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
-const browser=await chromium.launch({headless:true});
-const page=await browser.newPage({viewport:{width:390,height:844}});
+const browser=await chromium.launch({headless:true,channel:process.env.PLAYWRIGHT_CHANNEL||undefined});
+const page=await browser.newPage({viewport:{width:390,height:844},userAgent:"Mozilla/5.0 (Linux; Android 15) Chrome/140 Mobile"});
 const errors=[];
+await page.addInitScript(()=>{Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{if(window.parent.ghostCopyFail)throw Error('denied');window.parent.ghostClipboard.push(text)}}});document.execCommand=()=>false;});
 page.on('pageerror',e=>{errors.push(String(e));console.error(e)});
 page.on('console',m=>{if(m.type()==='warning'||m.type()==='error')console.log('Browser:',m.text())});
 page.setDefaultTimeout(10000);
@@ -155,6 +162,37 @@ try{
  const counts=await page.evaluate(()=>{const d=getReportDoc();return [d.querySelectorAll('[data-sku-id]').length,d.querySelectorAll('[data-summary-id]').length,d.querySelectorAll('[data-promotion-media-id]').length]});
  assert.ok(counts.some(n=>n>0),'empty config falls back to builtins');
  console.log('Empty config fallback detected:',JSON.stringify(counts));cases++;
+ // Ghost Push uses the same copy handler and report text; no external app is opened in the test.
+ await page.evaluate(()=>{config={ok:true,version:6,items:[{kind:'sku',id:'sku1',active:true,sort:1,data:{label:'SKU 1'}}]}});await refresh();
+ assert.equal(await f.locator('#btnCopyOnly').textContent(),'COPY');
+ await page.evaluate(()=>{SETTINGS.ghostPushReport=true;getReportWin().__PT_SYNC_GHOST_PUSH();});
+ assert.equal(await f.locator('#btnCopyOnly').textContent(),'Ghost Push');
+ await f.locator('#note').fill('Ghost test & ภาษาไทย # +');
+ const expected=await f.locator('#preview').textContent();
+ await f.locator('#btnCopyOnly').click();
+ let state=await page.evaluate(()=>({c:ghostCommits,n:ghostNavigations,b:ghostClipboard}));
+ assert.equal(state.c.length,1);assert.equal(state.c[0].visit,false);assert.equal(state.n.length,1);assert.equal(state.b.length,0);
+ assert.equal(new URL(state.n[0].split('#')[0]).searchParams.get('text'),expected);
+ assert.equal(state.c[0].payload.reportText,expected);
+ await page.evaluate(()=>{SETTINGS.saveAndVisit=true;});
+ await f.locator('#note').fill('x'.repeat(7000));await f.locator('#btnCopyOnly').click();
+ await page.waitForFunction(()=>ghostNavigations.length===2);
+ state=await page.evaluate(()=>({c:ghostCommits,n:ghostNavigations,b:ghostClipboard}));
+ assert.equal(state.c.length,2);assert.equal(state.c[1].visit,true);assert.equal(state.b[0],state.c[1].payload.reportText);
+ assert.equal(new URL(state.n[1].split('#')[0]).searchParams.has('text'),false);
+ await page.evaluate(()=>{ghostCopyFail=true;});
+ await f.locator('#btnCopyOnly').click();
+ await page.waitForFunction(()=>!getReportDoc().getElementById('btnCopyOnly').disabled);
+ assert.equal(await page.evaluate(()=>ghostCommits.length),2);
+ await page.evaluate(()=>{ghostCopyFail=false;localPlaces.find(p=>p.id===REPORT_SESSION.placeId).lat=null;});
+ await f.locator('#note').fill('short');await f.locator('#btnCopyOnly').click();
+ assert.equal(await page.evaluate(()=>ghostCommits.length),2);
+ await page.evaluate(()=>{localPlaces.find(p=>p.id===REPORT_SESSION.placeId).lat=13.8;ghostCommitOK=false;});
+ await f.locator('#btnCopyOnly').click();
+ assert.equal(await page.evaluate(()=>ghostNavigations.length),2);
+ await page.evaluate(()=>{SETTINGS.ghostPushReport=false;getReportWin().__PT_SYNC_GHOST_PUSH();});
+ assert.equal(await f.locator('#btnCopyOnly').textContent(),'COPY');
+ console.log('Ghost Push popup PASS: toggle, exact text, visit setting, long text fallback, clipboard denial, missing coordinates, save failure');
  assert.deepEqual(errors,[]);
  console.log('Report refresh browser regression PASS: '+cases+' scenarios');
 }finally{await browser.close();server.close();}

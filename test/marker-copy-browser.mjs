@@ -9,7 +9,7 @@ const settings=section('var SETTINGS = loadSettings_();','  var SHEETS = []');
 const copy=section('  function normalizeStoreCopyFields_','  async function legacyApiUpdateRoute');
 const handler=section("  document.addEventListener('click', async function(ev){\n    var btn = ev.target && ev.target.closest ? ev.target.closest('.map-copy-store')","  document.addEventListener('pointerdown', function(ev){");
 const html=section('<div id="setOverlay"','<div id="routeEditOverlay"');
-const browser=await chromium.launch({headless:true});
+const browser=await chromium.launch({headless:true,channel:process.env.PLAYWRIGHT_CHANNEL||undefined});
 try{
  const page=await browser.newPage();
 
@@ -39,5 +39,20 @@ try{
  for(const f of fields)assert.equal(await page.locator('#copyStore'+f).isChecked(),true);
  assert.equal(await page.evaluate(()=>storeCopyText_({account:'A',number:'01',name:'A 01 Composite'},{account:false,number:false,name:true})), '');
  assert.deepEqual(await page.evaluate(()=>({navPriority:SETTINGS.navPriority,showWebRoute:SETTINGS.showWebRoute,gpsMode:SETTINGS.gpsMode,saveAndVisit:SETTINGS.saveAndVisit})),{navPriority:'latLngFirst',showWebRoute:false,gpsMode:'realtime',saveAndVisit:true});
+ assert.equal(await page.locator('#ghostPushReport').isChecked(),false);
+ await page.locator('#ghostPushReport').check();
+ await page.locator('#setSave').click();
+ assert.equal(await page.evaluate(()=>SETTINGS.ghostPushReport),true);
+ await page.locator('#sbSettings').click();
+ assert.equal(await page.locator('#ghostPushReport').isChecked(),true);
+ await page.locator('#ghostPushReport').uncheck();
+ await page.locator('#setCancel').click();
+ assert.equal(await page.evaluate(()=>SETTINGS.ghostPushReport),true);
+ await page.locator('#sbSettings').click();
+ assert.equal(await page.locator('#ghostPushReport').isChecked(),true);
+ await page.locator('#ghostPushReport').uncheck();
+ await page.locator('#setSave').click();
+ assert.equal(await page.evaluate(()=>SETTINGS.ghostPushReport),false);
+ console.log('Ghost Push Settings UI PASS: default, save, reopen, cancel, disable');
  console.log('Marker copy regression PASS: all 7 field combinations, migration, persistence, cancel, empty selection, independent fields, original clipboard handler');
 }finally{await browser.close();}

@@ -1817,6 +1817,12 @@
         </label>
       </div>
       <div class="set-card">
+        <div class="set-h"><strong>Ghost Push</strong><small>แทนปุ่ม COPY ตรงกลางใน Report ด้วยการส่งไปยัง Ghost Push</small></div>
+        <label class="set-check set-switch">ส่งรายงานผ่าน Ghost Push
+          <input id="ghostPushReport" class="set-switch-input" type="checkbox" role="switch" aria-label="ส่งรายงานผ่าน Ghost Push">
+        </label>
+      </div>
+      <div class="set-card">
         <div class="set-h">
           <strong>GPS</strong>
           <small>แบบ Real-time จะอัปเดตตำแหน่งต่อเนื่องและใช้แบตเตอรี่มากกว่า</small>
@@ -1888,6 +1894,7 @@
 <script src="Tools/backend-client.js?v=20261217"></script>
 <script src="Tools/visit-expiry-ui.js"></script>
 <script src="Tools/cvs-store-apps.js"></script>
+<script src="Tools/cvs-ghost-push.js"></script>
 <script>
   const CONFIG = {
     API_URL: 'https://script.google.com/macros/s/AKfycbwECEynatTTsTWMMsZh2r3EO5LBQkY4IhSjziXyAxx8kdx8o-ykpZDB3EtSUpUkA_z76Q/exec',
@@ -2432,7 +2439,7 @@
   var SETTINGS = loadSettings_();
 
   function loadSettings_(){
-    var def = { navPriority: 'linkFirst', showWebRoute: true, gpsMode: 'normal', saveAndVisit: false, storeCopyFields: normalizeStoreCopyFields_() };
+    var def = { navPriority: 'linkFirst', showWebRoute: true, gpsMode: 'normal', saveAndVisit: false, ghostPushReport: false, storeCopyFields: normalizeStoreCopyFields_() };
     try{
       var raw = localStorage.getItem(SETTINGS_KEY);
       if(!raw) return def;
@@ -2440,7 +2447,7 @@
       if(!obj || typeof obj !== 'object') return def;
       var v = (obj.navPriority === 'latLngFirst') ? 'latLngFirst' : 'linkFirst';
       var gpsMode = obj.gpsMode === 'realtime' ? 'realtime' : 'normal';
-      return { navPriority: v, showWebRoute: obj.showWebRoute !== false, gpsMode: gpsMode, saveAndVisit: obj.saveAndVisit === true, storeCopyFields: normalizeStoreCopyFields_(obj.storeCopyFields) };
+      return { navPriority: v, showWebRoute: obj.showWebRoute !== false, gpsMode: gpsMode, saveAndVisit: obj.saveAndVisit === true, ghostPushReport: obj.ghostPushReport === true, storeCopyFields: normalizeStoreCopyFields_(obj.storeCopyFields) };
     }catch(e){
       return def;
     }
@@ -2457,6 +2464,7 @@
     radios.forEach(function(r){ r.checked = (r.value === v); });
     $('showWebRoute').checked = !(SETTINGS && SETTINGS.showWebRoute === false);
     $('saveAndVisit').checked = !!(SETTINGS && SETTINGS.saveAndVisit);
+    $('ghostPushReport').checked = SETTINGS.ghostPushReport === true;
     var gpsMode = (SETTINGS && SETTINGS.gpsMode) === 'realtime' ? 'realtime' : 'normal';
     document.querySelectorAll('input[name="gpsMode"]').forEach(function(r){ r.checked = (r.value === gpsMode); });
 
@@ -2484,7 +2492,7 @@
     var gpsMode = gpsSel && gpsSel.value === 'realtime' ? 'realtime' : 'normal';
     var fields = readStoreCopyFieldsUI_();
     if(!fields.account && !fields.number && !fields.name){ updateStoreCopyPreview_(); return; }
-    var next = { navPriority: v, showWebRoute: $('showWebRoute').checked, gpsMode: gpsMode, saveAndVisit: $('saveAndVisit').checked, storeCopyFields: fields };
+    var next = { navPriority: v, showWebRoute: $('showWebRoute').checked, gpsMode: gpsMode, saveAndVisit: $('saveAndVisit').checked, ghostPushReport: $('ghostPushReport').checked, storeCopyFields: fields };
     saveSettings_(next);
     if(window.CVSVisitExpiryUI) window.CVSVisitExpiryUI.saveControls();
     if(!next.showWebRoute) clearWebRoute_();
@@ -3981,6 +3989,7 @@
       frame.onload=null;
       REPORT_FRAME_READY = true;
       tryTrimReportUI();
+      if(typeof getReportWin().__PT_SYNC_GHOST_PUSH === 'function') getReportWin().__PT_SYNC_GHOST_PUSH();
       patchReportEmbedStorageOnce();
       attachCopyHistoryHookOnce();
       unlockReportFields_();
@@ -4234,6 +4243,25 @@
     });
   }
 
+  window.PTGhostPushEnabled = function(){ return SETTINGS.ghostPushReport === true; };
+
+  window.PTPrepareGhostPush = function(report, fromHistory, caller){
+    var frame = $(fromHistory ? 'historyFrame' : 'repFrame');
+    var overlay = $(fromHistory ? 'historyOverlay' : 'repOverlay');
+    if(!frame || frame.contentWindow !== caller || !overlay.classList.contains('show')) return {error:'เปิดรายงานจาก CVS ก่อนส่ง Ghost Push'};
+    var place = null;
+    if(fromHistory){
+      var sheet = String(report.sheetName || '').trim();
+      if(!sheet) return {error:'ประวัติไม่มีเขตงานสำหรับค้นหาพิกัดร้าน'};
+      place = CVSGhostPush.findStore(getPlacesSnapshotForSheet_(sheet), report);
+    }else{
+      var ctx = REPORT_PREFILL_ACKED && SETTINGS.ghostPushReport && resolveSafeReportCopyContext_(report);
+      if(!ctx) return {error:'ข้อมูลร้านเปลี่ยนแปลง กรุณาเปิด Report ใหม่'};
+      place = CVSGhostPush.findStore(getPlacesSnapshotForSheet_(ctx.sheetName), report);
+    }
+    return CVSGhostPush.prepare('sme-cvs',report,place,/Android/i.test(navigator.userAgent));
+  };
+
   function attachCopyHistoryHookOnce(){
     if(REPORT_COPY_HOOKED) return;
     var doc = getReportDoc();
@@ -4262,6 +4290,7 @@
         if(!btn || btn.__pt_hooked) return;
         btn.__pt_hooked = true;
         btn.addEventListener('click', function(){
+          if(btn.id === 'btnCopyOnly' && SETTINGS.ghostPushReport === true) return;
           setTimeout(function(){ ensureHistoryExistsFallback(); }, 350);
         }, true);
         hooked = true;
