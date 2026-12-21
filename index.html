@@ -2189,7 +2189,7 @@
 
   // Marker popups only compare versions. The full catalog downloads once, when it changed.
   function refreshReportConfigCache_(accountName){
-    var accountKey = String(accountName || '').trim().toUpperCase();
+    var accountKey = reportAccountKey_(accountName);
     if(!accountKey) return Promise.resolve({ version:null, verified:false, changed:false });
     if(REPORT_CONFIG_WARMING[accountKey]) return REPORT_CONFIG_WARMING[accountKey];
 
@@ -3594,7 +3594,7 @@
       token: makeToken_('rep'),
       placeId: (place.id !== undefined && place.id !== null) ? String(place.id) : '',
       sheetName: String(sheetName || CURRENT_SHEET || '').trim(),
-      account: (place.account !== undefined && place.account !== null) ? String(place.account) : '',
+      account: reportAccountKey_(place.account),
       branchCode: (place.number !== undefined && place.number !== null) ? String(place.number) : '',
       branchName: (place.account_name !== undefined && place.account_name !== null) ? String(place.account_name) : '',
       openedAt: Date.now()
@@ -3635,7 +3635,7 @@
 
   function payloadMatchesPlaceContext_(payload, place){
     if(!payload || !place) return false;
-    if(!sameCtxValue_(payload.account, place.account)) return false;
+    if(!sameCtxValue_(payload.account, reportAccountKey_(place.account))) return false;
     if(!sameCtxValue_(payload.branchCode, place.number)) return false;
     if(!sameCtxValue_(payload.branchName, place.account_name)) return false;
     return true;
@@ -3674,6 +3674,14 @@
 
   function reportNotedDefaults_(){
     return { locationArea:'', issue:'', note:'', skuChecks:{}, orderQuantities:{}, summarySelections:{}, promotionMediaSelections:{} };
+  }
+
+  // Match historical store names to ReportAdmin keys without rewriting store records.
+  function reportAccountKey_(value){
+    var key = String(value == null ? '' : value).trim().toUpperCase();
+    if(key === 'BIGCMINI') return 'MINI BIG C';
+    if(key === 'LOTUS GO FRESH') return "LOTUS'S GO FRESH";
+    return key;
   }
 
   function normalizeSkuChecksMap_(raw){
@@ -3799,7 +3807,7 @@
 
   function buildReportPrefillPayload_(place){
     place = place || {};
-    var acc = (place.account !== undefined && place.account !== null) ? String(place.account) : '';
+    var acc = reportAccountKey_(place.account);
     var num = (place.number !== undefined && place.number !== null) ? String(place.number) : '';
     var nam = (place.account_name !== undefined && place.account_name !== null) ? String(place.account_name) : '';
     var noted = readPlaceNoted_(place);
