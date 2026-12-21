@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const require=createRequire(import.meta.url);
 const {chromium}=require(process.env.PLAYWRIGHT_PATH || 'playwright');
-const index=readFileSync(join(root,'index.html'),'utf8');
+const index=readFileSync(join(root,'index.html'),'utf8').replace(/\r\n/g,'\n');
 const section=(a,b)=>index.slice(index.indexOf(a),index.indexOf(b,index.indexOf(a)));
 const overlay=section('<div id="repOverlay"','<div id="historyOverlay"');
 const ghostBridge=section('  window.PTGhostPushEnabled =','  function attachCopyHistoryHookOnce(){');
@@ -48,12 +48,14 @@ window.PTCommitReportCopy=payload=>{ghostCommits.push({payload,visit:SETTINGS.sa
 ${ghostBridge}
 ${realHelpers}
 ${logic}
+function handleReportSavedMessage_(){window.saveCalls=(window.saveCalls||0)+1;return ghostCommitOK;}
+${section("  window.addEventListener('message', function(ev){\n    var msg = ev && ev.data;",'  function tryTrimReportUI()')}
 </script>`;
 const server=createServer((req,res)=>{
  const path=new URL(req.url,'http://localhost').pathname;
  if(path==='/'){res.setHeader('content-type','text/html; charset=utf-8');res.end(fixture);return;}
  if(!path.startsWith('/Tools/')){res.writeHead(404);res.end();return;}
- try{res.setHeader('content-type',path.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8');let body=readFileSync(join(root,path.slice(1)));if(path==='/Tools/Report.html')body=body.toString().replace('window.top.location.href=url;', 'window.parent.ghostNavigations.push(url);');res.end(body);}catch{res.writeHead(404);res.end();}
+ try{res.setHeader('content-type',path.endsWith('.js')?'text/javascript; charset=utf-8':'text/html; charset=utf-8');let body=readFileSync(join(root,path.slice(1)));if(path==='/Tools/Report.html')body=body.toString().replace('window.top.location.href=url;', 'window.parent.ghostNavigations.push(window.parent.document.body.classList.contains("rep-open")?"still-open":url);');res.end(body);}catch{res.writeHead(404);res.end();}
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const browser=await chromium.launch({headless:true,channel:process.env.PLAYWRIGHT_CHANNEL||undefined});
@@ -171,6 +173,9 @@ try{
  const expected=await f.locator('#preview').textContent();
  await f.locator('#btnCopyOnly').click();
  await page.waitForFunction(()=>ghostNavigations.length===1);
+ const isOpen=()=>page.evaluate(()=>document.getElementById('repOverlay').classList.contains('show'));
+ const reopen=async()=>{assert.equal(await isOpen(),false);await page.evaluate(()=>openReport(A));await page.waitForFunction(()=>REPORT_PREFILL_ACKED&&!$('repRefresh').disabled);};
+ await reopen();
  let state=await page.evaluate(()=>({c:ghostCommits,n:ghostNavigations,b:ghostClipboard}));
  assert.equal(state.c.length,1);assert.equal(state.c[0].visit,false);assert.equal(state.n.length,1);assert.equal(state.b.length,1);const q=new URL(state.n[0].split("#")[0]).searchParams;assert.equal(state.b[0],expected+"\n\n"+q.get("lat")+","+q.get("lng"));
  assert.equal(new URL(state.n[0].split('#')[0]).searchParams.get('text'),expected);
@@ -181,6 +186,7 @@ try{
  state=await page.evaluate(()=>({c:ghostCommits,n:ghostNavigations,b:ghostClipboard}));
  assert.equal(state.c.length,2);assert.equal(state.c[1].visit,true);const q2=new URL(state.n[1].split("#")[0]).searchParams;assert.equal(state.b[1],state.c[1].payload.reportText+"\n\n"+q2.get("lat")+","+q2.get("lng"));
  assert.equal(new URL(state.n[1].split('#')[0]).searchParams.has('text'),false);
+ await reopen();
  await page.evaluate(()=>{ghostCopyFail=true;});
  await f.locator('#btnCopyOnly').click();
  await page.waitForFunction(()=>!getReportDoc().getElementById('btnCopyOnly').disabled);
@@ -193,6 +199,24 @@ try{
  assert.equal(await page.evaluate(()=>ghostNavigations.length),2);
  await page.evaluate(()=>{SETTINGS.ghostPushReport=false;getReportWin().__PT_SYNC_GHOST_PUSH();});
  assert.equal(await f.locator('#btnCopyOnly').textContent(),'COPY');
+ assert.equal(await isOpen(),true);
+ await f.locator('#btnCopyOnly').click();
+ assert.equal(await isOpen(),true);
+ await page.evaluate(()=>{ghostCommitOK=true;});
+ await f.locator('#btnCopyOnly').click();
+ await reopen();
+ await page.evaluate(()=>{getReportWin().open=()=>{window.lineClosed=!$('repOverlay').classList.contains('show')};});
+ await f.locator('#btnCopy').click();
+ assert.equal(await page.evaluate(()=>window.lineClosed),true);
+ await reopen();
+ await page.evaluate(()=>{ghostCommitOK=false;});
+ await f.locator('#btnSave').click();
+ await page.waitForFunction(()=>window.saveCalls===1);
+ assert.equal(await isOpen(),true);
+ await page.evaluate(()=>{ghostCommitOK=true;});
+ await f.locator('#btnSave').click();
+ await page.waitForFunction(()=>!$('repOverlay').classList.contains('show'));
+ console.log('Auto-close PASS: Copy, LINE, SAVE and failure paths');
  console.log('Ghost Push popup PASS: toggle, exact text, visit setting, long text fallback, clipboard denial, missing coordinates, save failure');
  assert.deepEqual(errors,[]);
  console.log('Report refresh browser regression PASS: '+cases+' scenarios');

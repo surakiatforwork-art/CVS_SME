@@ -4015,6 +4015,12 @@
     }
   }
 
+  window.PTCloseSavedReport = function(source, token){
+    if(source !== getReportWin() || !REPORT_SESSION || token !== REPORT_SESSION.token ||
+       !REPORT_PREFILL_ACKED || $('repRefresh').disabled || !$('repOverlay').classList.contains('show')) return;
+    closeReport();
+  };
+
   function closeReport(){
     ++REPORT_OPEN_REQUEST_ID;
     $('repFrame').onload=null;
@@ -4103,7 +4109,9 @@
     }
 
     if(msg.type === 'PT_REPORT_SAVED'){
-      handleReportSavedMessage_(msg.payload || {});
+      if(handleReportSavedMessage_(msg.payload || {}) === true && msg.payload && msg.payload.closeOnSuccess){
+        window.PTCloseSavedReport(ev.source, msg.payload.reportToken);
+      }
       return;
     }
   });

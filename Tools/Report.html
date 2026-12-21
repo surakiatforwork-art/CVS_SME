@@ -2491,6 +2491,7 @@
     if (!EMBED) return;
     queueEmbeddedNotedOutbox();
     postToParent("PT_REPORT_SAVED", {
+      closeOnSuccess: true,
       placeId: String((embedPrefillContext && embedPrefillContext.placeId) || "").trim(),
       reportToken: String((embedPrefillContext && embedPrefillContext.reportToken) || "").trim(),
       sheetName: String((embedPrefillContext && embedPrefillContext.sheetName) || "").trim(),
@@ -3240,12 +3241,18 @@
       }else{closeHistorySheet_();}
       const message=plan.fallback?'รายงานยาวเกิน 6,000 ตัวอักษร คัดลอกข้อความแล้ว ส่งเฉพาะข้อมูลร้านไป Ghost Push':'เปิด Ghost Push';
       setStatus('ok',message);showToast(message);
+      if(!fromHistory) closeSavedPopup_(report.reportToken);
       navigateGhostPush_(plan.url);
     }catch(_){fail('เปิด Ghost Push ไม่สำเร็จ กรุณาลองอีกครั้ง');}
     finally{ghostPushBusy=false;buttons.forEach(b=>b.disabled=false);}
   }
 
+  function closeSavedPopup_(token){
+    if(EMBED && typeof parent.PTCloseSavedReport === "function") parent.PTCloseSavedReport(window, token);
+  }
+
   async function doCopy({ openLine = true } = {}){
+    const token = embedPrefillContext && embedPrefillContext.reportToken;
     updatePreview();
     const text = preview.textContent || buildReportText();
 
@@ -3266,6 +3273,7 @@
     addHistoryEntry(text);
     saveFormState();
     const committed = notifyParentReportCopied();
+    if(committed === true) closeSavedPopup_(token);
 
     if (openLine){
       if (EMBED && committed !== true){
