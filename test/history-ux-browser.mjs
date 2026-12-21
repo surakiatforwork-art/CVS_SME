@@ -67,7 +67,7 @@ try{
  const params=new URL(ghost.split('#')[0]).searchParams;
  assert.equal(params.get('text'),fixture[0].reportText);
  assert.equal(params.get('date'),fixture[0].reportDateISO);
- assert.equal(params.get('lat'),'13.8');
+ assert.equal(params.get('lat'),'13.8');assert.equal(await child().evaluate(()=>window.__copyCalls.pop()),fixture[0].reportText+'\n\n13.8,100.4');
  console.log('Ghost Push history PASS: toggle off, stored text/date, no history mutation');
 
  await owner('all',['D','E']);await count(2);

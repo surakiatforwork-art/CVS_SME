@@ -38,10 +38,11 @@
       return 'intent://push?'+params.map(([k,v])=>k+'='+encodeURIComponent(v)).join('&')+'#Intent;scheme=ghostpush;package=com.phantom.ghostpush;end';
     }
     try{
+      const clipboardText=text+"\n\n"+xy.lat+","+xy.lng;
       let result=url(true);
-      if(result.length<=limit)return {url:result,fallback:false};
+      if(result.length<=limit)return {url:result,fallback:false,clipboardText};
       result=url(false);
-      return result.length<=limit?{url:result,fallback:true}:{error:'ข้อมูลร้านยาวเกินขนาด Deep Link'};
+      return result.length<=limit?{url:result,fallback:true,clipboardText}:{error:'ข้อมูลร้านยาวเกินขนาด Deep Link'};
     }catch(_){return {error:'ข้อมูลรายงานมีอักขระที่ไม่รองรับ'};}
   }
   const api=Object.freeze({prepare,findStore,coordinates});

@@ -3223,15 +3223,15 @@
       const report=item || reportCopyPayload_(preview.textContent || buildReportText());
       let plan=prepareGhostPush_(report,fromHistory);
       if(plan.error){fail(plan.error);return;}
-      if(plan.fallback){
-        if(!await copyToClipboard(report.reportText)){fail('คัดลอกรายงานไม่สำเร็จ จึงยังไม่ได้ส่ง Ghost Push');return;}
+      {
+        if(!await copyToClipboard(plan.clipboardText)){fail('คัดลอกรายงานไม่สำเร็จ จึงยังไม่ได้ส่ง Ghost Push');return;}
         if(!fromHistory){
           updatePreview();
           const current=reportCopyPayload_(preview.textContent || buildReportText());
           if(current.reportToken!==report.reportToken||current.reportText!==report.reportText||JSON.stringify(current.noted)!==JSON.stringify(report.noted)){fail('รายงานเปลี่ยนแปลง กรุณากดส่งอีกครั้ง');return;}
         }else if(historySheetId!==item.id){return;}
         const latest=prepareGhostPush_(report,fromHistory);
-        if(latest.error||latest.url!==plan.url){fail(latest.error||'ข้อมูลร้านเปลี่ยนแปลง กรุณากดส่งอีกครั้ง');return;}
+        if(latest.error||latest.url!==plan.url||latest.clipboardText!==plan.clipboardText){fail(latest.error||'ข้อมูลร้านเปลี่ยนแปลง กรุณากดส่งอีกครั้ง');return;}
       }
       if(!fromHistory){
         addHistoryEntry(report.reportText);
