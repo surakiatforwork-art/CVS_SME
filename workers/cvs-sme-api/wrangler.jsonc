@@ -5,7 +5,7 @@
   "compatibility_date": "2026-09-30",
   "workers_dev": true,
   "vars": {
-    "TEAM_DISCOVERY_MODE": "DYNAMIC",
+    "SUPERVISOR_ENABLED": "1", "TEAM_DISCOVERY_MODE": "DYNAMIC",
     "TEAM_SPREADSHEET_ID": "1WxazXS_th_Pz3bYyMtkSk4IFirmuKnEKAN4kCRH-Xrg",
     "ENVIRONMENT": "production",
     "BRIDGE_URL": "https://script.google.com/macros/s/AKfycby-MvdvO9k-4ShXJL0yMIEEV1ziZltsRExLZxGnXCPvphtkW87McLUYCByhUFyuS04V/exec",

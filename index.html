@@ -240,6 +240,9 @@
     }
     #sheetBtn span,
     #sortBtn span,
+    #supLogout[hidden],#supZones[hidden]{display:none!important}
+    #supZones{display:grid;grid-template-columns:repeat(2,1fr);gap:4px;max-height:132px;overflow:auto;padding:4px}
+    #supZones label{display:flex;align-items:center;gap:4px;min-height:36px;font-size:13px}
     #routeBtn span{
       min-width:0;
       overflow:hidden;
@@ -1598,6 +1601,7 @@
           🔎
           <input id="sheetSearch" type="search" placeholder="ค้นหาชีท…" autocomplete="off">
         </div>
+        <button type="button" class="sheetitem" hidden id="supLogout" style="color:#a32e30">ออกจากระบบ Sup บนอุปกรณ์นี้</button>
         <div id="sheetList" class="sheetlist"></div>
         <div id="sheetHint" class="sheethint">เลือกชีทเพื่อเปลี่ยนรายการ/แผนที่/สถิติ</div>
       </div>
@@ -1614,6 +1618,7 @@
       <button id="routeBtn" class="sheetbtn" type="button" aria-expanded="false" aria-controls="routeDrop">🛣️ <span id="routeLabel">ทุก Route</span> ▾</button>
       <div id="routeDrop" class="sheetdrop" aria-hidden="true" role="group" aria-labelledby="routeDropTitle">
         <div class="route-drop-heading"><strong id="routeDropTitle">กรอง Route</strong><span id="routeDraftCount" aria-live="polite"></span></div>
+        <div id="supZones" hidden></div>
         <label class="route-option route-all"><input id="routeAll" type="checkbox"><span>ทุก Route</span></label>
         <div id="routeList" class="sheetlist"></div>
         <div class="route-drop-actions">
@@ -1912,7 +1917,7 @@
 
   const REPORT_KEYS = {
     FORM: 'PT_REPORT_FORM_V1',
-    HISTORY: 'PT_REPORT_HISTORY_V1'
+    get HISTORY(){return 'PT_REPORT_HISTORY_V1'+(/^sup@/.test(CURRENT_SHEET)?':'+CURRENT_SHEET:'');}
   };
   const REPORT_HISTORY_MAX = 240;
   const REPORT_SUMMARY_TOPICS = [
@@ -2562,6 +2567,37 @@
     return $('sheetDrop').classList.contains('show');
   }
 
+  var supDistricts = [];
+  function isSupSheet_(key){return /^sup@\d+$/.test(key);}
+  function supLock_(){
+    localStorage.removeItem(SELECTED_SHEET_KEY);
+    location.reload();
+  }
+  window.addEventListener('storage',function(e){
+    if(isSupSheet_(CURRENT_SHEET) && (!e.key || (e.key.startsWith('cvs.device.') && e.key.endsWith('.'+CURRENT_SHEET) && !e.newValue)))supLock_();
+  });
+  window.addEventListener('sup-locked',function(e){if(e.detail===CURRENT_SHEET)supLock_();});
+  function unlockSup_(key){
+    const dialog=document.createElement('dialog');
+    dialog.style.cssText='border:0;border-radius:20px;width:min(320px,85vw);padding:22px;color:#123d36';
+    dialog.innerHTML='<form><strong></strong><p><input class="store-edit-input" type="password" autocomplete="current-password" required placeholder="รหัส Supervisor"></p><div role="status"></div><div class="store-edit-actions"><button class="store-edit-btn" type="button">ยกเลิก</button><button class="store-edit-btn store-edit-save">เข้าสู่ระบบ</button></div></form>';
+    dialog.querySelector('strong').textContent=sheetLabelFor_(key);
+    document.body.appendChild(dialog);
+    return new Promise(function(resolve){
+      dialog.onclose=function(){dialog.remove();resolve(dialog.returnValue==='ok');};
+      dialog.querySelector('button').onclick=()=>dialog.close();
+      dialog.querySelector('form').onsubmit=async function(e){
+        e.preventDefault();
+        const input=dialog.querySelector('input'),submit=e.submitter||dialog.querySelector('button:last-child');
+        submit.disabled=true;
+        try{await BACKEND_CLIENT.supervisorCall(key,'login',{code:input.value});dialog.close('ok');}
+        catch(err){dialog.querySelector('[role=status]').textContent=err.status===429?'ลองใหม่ภายหลัง':'เข้าใช้งานไม่ได้ กรุณาตรวจสอบรหัสและการเชื่อมต่อ';input.select();}
+        finally{submit.disabled=false;}
+      };
+      dialog.showModal();
+    });
+  }
+
   function renderSheetList_(){
     var q = String($('sheetSearch').value || '').trim().toLowerCase();
     var arr = SHEETS.slice();
@@ -2583,7 +2619,7 @@
       var active = (name === String(CURRENT_SHEET));
       html +=
         '<button class="sheetitem' + (active ? ' active' : '') + '" type="button" data-sheet="' + escapeHtml(name) + '">' +
-          '<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(sheetLabelFor_(name)) + '</span>' +
+          '<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + (isSupSheet_(name)?'🔒 ':'') + escapeHtml(sheetLabelFor_(name)) + '</span>' +
           (active ? '<span>✓</span>' : '<span style="opacity:.65"> </span>') +
         '</button>';
     }
@@ -2611,7 +2647,16 @@
     }
     hideStoreNamePeek_();
     storeApps_.cancel();
+    if(CURRENT_SHEET!==nextSheet){
+      supDistricts=[];
+      if(isSupSheet_(CURRENT_SHEET)){
+        closeReportHistory();
+        $('historyFrame').src='about:blank';
+        $('repFrame').src='about:blank';
+      }
+    }
     CURRENT_SHEET = nextSheet;
+    $('supLogout').hidden=!isSupSheet_(nextSheet);
     if(persist){
       try{ localStorage.setItem(SELECTED_SHEET_KEY, CURRENT_SHEET); }catch(e){}
     }
@@ -2628,9 +2673,15 @@
     else openSheetDrop_();
   });
 
+  $('supLogout').addEventListener('click',async function(){
+    const key=CURRENT_SHEET;
+    if(!isSupSheet_(key))return;
+    try{await BACKEND_CLIENT.supervisorCall(key,'logout');supLock_();}
+    catch(e){showToast('ออกจากระบบไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ต');}
+  });
   $('sheetSearch').addEventListener('input', renderSheetList_);
 
-  $('sheetList').addEventListener('click', function(ev){
+  $('sheetList').addEventListener('click', async function(ev){
     var btn = ev.target && ev.target.closest ? ev.target.closest('button[data-sheet]') : null;
     if(!btn) return;
     var name = btn.getAttribute('data-sheet');
@@ -2642,6 +2693,9 @@
 
     closeSheetDrop_();
     if(routeEditSaving||locationEditSaving){showToast('กรุณารอให้บันทึกข้อมูลเสร็จ');return;}
+    if(isSupSheet_(name) && !BACKEND_CLIENT.hasSupervisorDevice(name)){
+      if(!await unlockSup_(name))return;
+    }
     PENDING.clear();
     setSelectedSheet_(name, true);
     loadPlaces({ force:true });
@@ -2749,6 +2803,17 @@
   function openRouteDrop_(){
     closeSheetDrop_();
     closeSortDrop_();
+    const zones=$('supZones');
+    if(zones){
+      zones.replaceChildren();
+      zones.hidden=!/^sup@/.test(CURRENT_SHEET);
+      $('routeDropTitle').textContent=zones.hidden?'กรอง Route':'กรองเขตและ Route';
+      if(!zones.hidden) Array.from(new Set(PLACES.map(p=>p.district))).sort().forEach(function(zone){
+        const label=document.createElement('label'),box=document.createElement('input');
+        box.type='checkbox';box.value=zone;box.checked=supDistricts.includes(zone);
+        label.append(box,zone);zones.append(label);
+      });
+    }
     ROUTE_FILTER_DRAFT = selectedRouteValues_();
     renderRouteList_();
     $('routeDrop').classList.add('show');
@@ -2818,7 +2883,7 @@
         return '<label class="route-option"><input type="checkbox" data-route value="' + escapeHtml(route) + '"><span>Route ' + escapeHtml(route) + '</span></label>';
       }).join('');
     }
-    $('routeLabel').textContent = routeLabelFor_(selectedRouteValues_());
+    $('routeLabel').textContent = (/^sup@/.test(CURRENT_SHEET)?(supDistricts.length?supDistricts.length+' เขต':'ทุกเขต')+' · ':'') + routeLabelFor_(selectedRouteValues_());
     $('routeBtn').title = selectedRouteValues_().length ? selectedRouteValues_().map(function(r){return 'Route ' + r;}).join(', ') : routeLabelFor_([]);
     updateRouteDraftUI_();
   }
@@ -2851,13 +2916,18 @@
     if(ROUTE_FILTER_DRAFT !== null){ROUTE_FILTER_DRAFT=[];updateRouteDraftUI_();}
   });
   $('routeClear').addEventListener('click', function(){
+    document.querySelectorAll('#supZones input').forEach(el=>el.checked=false);
     if(ROUTE_FILTER_DRAFT !== null){ROUTE_FILTER_DRAFT=[];updateRouteDraftUI_();}
   });
   $('routeApply').addEventListener('click', function(){
     if(ROUTE_FILTER_DRAFT === null) return;
     var draft=ROUTE_FILTER_DRAFT.slice();
     closeRouteDrop_();
-    setRouteFilter_(draft,true);
+    if(/^sup@/.test(CURRENT_SHEET)){
+      supDistricts=Array.from(document.querySelectorAll('#supZones input:checked'),el=>el.value);
+      setRouteFilter_(draft,false);
+      $('routeFilter').dispatchEvent(new Event('change',{bubbles:true}));
+    }else setRouteFilter_(draft,true);
     $('routeBtn').focus();
   });
   document.addEventListener('click', function(ev){
@@ -2937,8 +3007,9 @@
   }
   function routeSummaryPlaces_(){
     var routes = new Set(selectedRouteValues_());
-    if(!routes.size) return PLACES;
-    return PLACES.filter(function(place){
+    var subset=typeof supDistricts!=='undefined' && supDistricts.length ? PLACES.filter(p=>supDistricts.includes(p.district)):PLACES;
+    if(!routes.size) return subset;
+    return subset.filter(function(place){
       return routes.has(String((place && place.route) || '').trim());
     });
   }
@@ -3515,6 +3586,7 @@
   function filteredPlaces(includeVisited){
     var q = $('q').value.trim().toLowerCase();
     var arr = PLACES.slice();
+    if(typeof supDistricts!=='undefined' && supDistricts.length)arr=arr.filter(p=>supDistricts.includes(p.district));
 
     if(!includeVisited){
       arr = arr.filter(function(p){ return !p.visited; });
@@ -4040,13 +4112,13 @@
     document.body.classList.add('rep-open');
 
     var frame = $('repFrame');
-    var targetRel = CONFIG.REPORT_PATH + (CONFIG.REPORT_PATH.indexOf('?')>=0 ? '&' : '?') + 'embed=1';
+    var targetRel = CONFIG.REPORT_PATH + (CONFIG.REPORT_PATH.indexOf('?')>=0 ? '&' : '?') + 'embed=1' + (/^sup@/.test(CURRENT_SHEET)?'&sup='+encodeURIComponent(CURRENT_SHEET)+'&supName='+encodeURIComponent(sheetLabelFor_(CURRENT_SHEET)):'');
     var targetAbs = '';
     try{ targetAbs = new URL(targetRel, location.href).href; }catch(e){ targetAbs = targetRel; }
 
     var curAbs = String(frame.src || '').split('#')[0];
     var curOk = false;
-    try{ curOk = !!curAbs && curAbs.indexOf('about:blank') !== 0 && curAbs.indexOf(targetAbs) === 0; }catch(e){ curOk = false; }
+    try{ curOk = !!curAbs && curAbs.indexOf('about:blank') !== 0 && curAbs.replace(/&t=\d+$/,'') === targetAbs; }catch(e){ curOk = false; }
 
     function afterFrameReady(){
       if(!reportRequestCurrent_(openRequestId, session)) return;
@@ -4106,7 +4178,7 @@
   function openReportHistory(){
     var overlay = $('historyOverlay');
     var frame = $('historyFrame');
-    var target = CONFIG.REPORT_PATH + '#history';
+    var target = CONFIG.REPORT_PATH + (typeof CURRENT_SHEET!=='undefined' && /^sup@/.test(CURRENT_SHEET)?'?sup='+encodeURIComponent(CURRENT_SHEET)+'&supName='+encodeURIComponent(sheetLabelFor_(CURRENT_SHEET)):'') + '#history';
     var refreshId = String(Date.now());
 
     // Reboot the history-only document so it reads the latest local report history.
@@ -4122,7 +4194,7 @@
       setReportOverlayLoading_('historyOverlay', false);
     };
 
-    if(frame.dataset.historyLoaded === '1'){
+    if(frame.dataset.historyLoaded === '1' && frame.getAttribute('src')===target){
       try{
         frame.contentWindow.location.reload();
       }catch(e){
@@ -4528,11 +4600,12 @@
 
       var rowHtml =
         '<div class="item" data-id="' + escapeHtml(p.id) + '" data-app-sheet="' + escapeHtml(String(CURRENT_SHEET||'')) + '" data-app-account="' + escapeHtml(String(p.account||'')) + '" data-app-number="' + escapeHtml(String(p.number||'')) +  '">' +
-          '<div class="cvs-store-app-heading"><div class="name">[' + escapeHtml(p.id) + '] ' + escapeHtml(p.name) + '</div>' +
+          '<div class="cvs-store-app-heading"><div class="name">[' + escapeHtml(p.sourceId||p.id) + '] ' + escapeHtml(p.name) + '</div>' +
             '<div class="cvs-store-app-buttons">' +
               '<button class="cvs-store-app-button" data-act="ghostshift" type="button" title="GhostShift" aria-label="เปิด GhostShift"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="m8 6 2-3h4l2 3"/><circle cx="12" cy="13" r="4"/></svg></button>' +
               '<button class="cvs-store-app-button" data-act="keeper" type="button" title="Keeper" aria-label="เปิด Keeper"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="3" width="15" height="15" rx="3"/><path d="M3 7v12a2 2 0 0 0 2 2h12M7 15l4-4 3 3 3-3 4 4"/><circle cx="11" cy="7" r="1"/></svg></button>' +
             '</div></div>' +
+          (p.district?'<div class="sub"><strong>'+escapeHtml(p.district)+'</strong> · พนักงาน '+(p.employeeVisited?'ไปแล้ว':'ยังไม่ไป')+' · Sup '+(p.visited?'ไปแล้ว':'ยังไม่ไป')+'</div>':'') +
           '<div class="sub">' + locText + '</div>' +
           '<div class="sub">🗓️ ไปล่าสุด: ' + escapeHtml(lastText) + '</div>' +
           '<div class="actions">' +
@@ -4676,7 +4749,8 @@
 
       var popup =
         '<div class="map-popup-body" data-id="' + escapeHtml(p.id) + '" data-app-sheet="' + escapeHtml(String(CURRENT_SHEET||'')) + '" data-app-account="' + escapeHtml(String(p.account||'')) + '" data-app-number="' + escapeHtml(String(p.number||'')) +  '">' +
-        '<div class="map-store-title"><span class="map-store-name">' + escapeHtml(p.name) + '</span>' +
+        (p.district?'<div class="sub"><strong>'+escapeHtml(p.district)+'</strong> · พนักงาน '+(p.employeeVisited?'ไปแล้ว':'ยังไม่ไป')+' · Sup '+(p.visited?'ไปแล้ว':'ยังไม่ไป')+'</div>':'') +
+          '<div class="map-store-title"><span class="map-store-name">' + escapeHtml(p.name) + '</span>' +
           '<button class="map-copy-store" type="button" data-id="' + escapeHtml(p.id) + '" aria-label="คัดลอกข้อมูลร้าน" title="คัดลอกข้อมูลร้าน">⧉</button>' +
         '</div>' +
         '<div style="font-size:12px;color:#3b6760;margin-top:4px;">🗓️ ไปล่าสุด: ' + escapeHtml(lastTextMap) + '</div>' +
@@ -4763,6 +4837,7 @@
   }
 
   function cacheWrite_(payload, sheetName){
+    if(/^sup@/.test(sheetName||CURRENT_SHEET))return null;
     var key = cacheKey_(sheetName);
     try{
       var json=JSON.stringify(payload);
@@ -4776,6 +4851,7 @@
   }
 
   function cacheRead_(sheetName){
+    if(/^sup@/.test(sheetName||CURRENT_SHEET))return null;
     try{
       var raw = localStorage.getItem(cacheKey_(sheetName));
       if(!raw) return null;
@@ -4988,7 +5064,7 @@
 
   async function syncVisitOutbox_(manual){
     if(VISIT_SYNC_PROMISE) return VISIT_SYNC_PROMISE;
-    var queued = readVisitOutbox_();
+    var queued = readVisitOutbox_().filter(item=>!/^sup@/.test(item.sheetName)||item.sheetName===CURRENT_SHEET);
     if(!queued.length){
       if(manual) showToast('ไม่มีรายการรอ Sync');
       updateSyncButton_();
@@ -5023,7 +5099,7 @@
 
   async function syncNotedOutbox_(manual){
     if(NOTED_SYNC_PROMISE) return NOTED_SYNC_PROMISE;
-    var queued = readNotedOutbox_();
+    var queued = readNotedOutbox_().filter(item=>!/^sup@/.test(item.sheetName)||item.sheetName===CURRENT_SHEET);
     if(!queued.length){
       updateSyncButton_();
       return { sent:0, failed:false };
@@ -5882,7 +5958,7 @@
         try{ saved = localStorage.getItem(SELECTED_SHEET_KEY) || ''; }catch(e){ saved = ''; }
 
         var pick = '';
-        if(saved && SHEETS.indexOf(saved) !== -1) pick = saved;
+        if(saved && SHEETS.indexOf(saved) !== -1 && (!isSupSheet_(saved)||BACKEND_CLIENT.hasSupervisorDevice(saved))) pick = saved;
         else if(def && SHEETS.indexOf(def) !== -1) pick = def;
         else pick = SHEETS[0];
 

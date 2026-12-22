@@ -16,6 +16,15 @@
 <main class="shell">
   <h1>ตั้งค่ารายงาน</h1><p class="hint">รายการนี้เป็น config กลางของแต่ละ account</p>
   <section class="card"><label>Account<select id="account"><option>7-ELEVEN</option><option>CJ MORE</option><option>LAWSON</option><option>MINI BIG C</option><option>VILLA MARKET</option><option>LOTUS'S GO FRESH</option><option>JIFFY</option><option>TOPS DAILY</option></select></label><div class="actions" style="margin-top:10px"><button class="soft" id="update">อัปเดท</button><button class="soft" id="sync">Sync</button><button class="danger" id="discardDraft" hidden type="button">ล้าง Draft ในเครื่อง</button></div><div class="status" id="status">กำลังโหลด...</div></section>
+  <details class="card" id="supAdmin"><summary>จัดการรหัส Supervisor</summary>
+    <form id="supAdminForm">
+      <label>Supervisor<select id="supAccount" required></select></label>
+      <label>รหัสใหม่อย่างน้อย 6 ตัว<input id="supPassword" type="password" minlength="6" maxlength="128" autocomplete="new-password" required></label>
+      <label>ยืนยันรหัส<input id="supConfirm" type="password" autocomplete="new-password" required></label>
+      <p class="hint">การตั้งรหัสใหม่จะออกจากระบบทุกอุปกรณ์ของ Supervisor คนนี้</p>
+      <button type="submit">บันทึกรหัส</button><div role="status" id="supResult"></div>
+    </form>
+  </details>
   <section class="card" id="syncHistoryCard"><strong>ประวัติ Sync</strong><p class="hint" style="margin:8px 0">ข้อมูลย้อนหลังและรายการที่ต้องตรวจสอบ</p><div id="syncHistory" class="status" aria-live="polite">กด Sync เพื่อดูผลล่าสุด</div></section>
   <section class="card"><div class="tabs"><button class="active" data-kind="sku">สินค้า</button><button data-kind="summary">หัวข้อสรุป</button><button data-kind="promotion">สื่อโปรโมชั่น</button></div><div class="row" style="margin-top:14px"><strong class="grow" id="listTitle">สินค้า</strong></div><div id="list"></div></section>
   <div class="toolsMenu" id="toolsMenu" aria-hidden="true"><button id="toolSave">SAVE</button><button class="soft" id="toolReorder">จัดเรียง</button><button class="soft" id="toolAdd">+ เพิ่ม</button><button class="danger" id="toolCancel" hidden>ยกเลิก</button></div>
@@ -25,6 +34,40 @@
 <div class="loadingOverlay" id="loadingOverlay" role="status" aria-live="polite" aria-label="กำลังโหลดข้อมูลรายการ"><main class="loadingPage"><div class="loadingHeader"><div><div class="skeleton skeletonTitle"></div><div class="skeleton skeletonHint"></div></div><div class="loadingTitle"><span class="loadingSpinner"></span><span id="loadingHint">กำลังโหลด...</span></div></div><section class="loadingCard"><div class="skeleton skeletonSelect"></div><div class="skeletonActions"><div class="skeleton skeletonButton"></div><div class="skeleton skeletonButton"></div></div></section><section class="loadingCard"><div class="skeletonTabs"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div><div class="skeletonList"><div class="skeletonRow"><div class="skeleton skeletonBadge"></div><div class="skeleton skeletonText"></div></div><div class="skeletonRow"><div class="skeleton skeletonBadge"></div><div class="skeleton skeletonText short"></div></div><div class="skeletonRow"><div class="skeleton skeletonBadge"></div><div class="skeleton skeletonText"></div></div><div class="skeletonRow"><div class="skeleton skeletonBadge"></div><div class="skeleton skeletonText short"></div></div><div class="skeletonRow"><div class="skeleton skeletonBadge"></div><div class="skeleton skeletonText"></div></div></div></section><div class="skeleton skeletonFab"></div></main></div>
 <script src="worker-auth.js"></script>
 <script src="backend-client.js"></script>
+<script>
+(function(){
+  const byId=id=>document.getElementById(id);
+  const select=byId('supAccount'),status=byId('supResult');
+  async function admin(path,body){
+    const headers={Authorization:await PTWorkerAuth.getAuthorization('admin'),'Content-Type':'application/json'};
+    const res=await fetch(PTWorkerAuth.workerUrl+'/v1/supervisors'+path,{headers,method:body?'POST':'GET',body:body&&JSON.stringify(body)});
+    if(!res.ok)throw Error('ไม่สามารถทำรายการได้ กรุณาตรวจสอบสิทธิ์และสถานะระบบ Sup');
+    return res.json();
+  }
+  byId('supAdmin').ontoggle=async function(){
+    if(!this.open)return;
+    select.replaceChildren();
+    try{
+      const data=await admin('');
+      for(const p of data.supervisors)select.add(new Option(p.name,p.id));
+      status.textContent=select.length?'':'ยังไม่มีแท็บ Sup ที่พร้อมใช้งาน';
+    }catch(e){status.textContent=e.message;}
+  };
+  byId('supAdminForm').onsubmit=async function(e){
+    e.preventDefault();
+    const code=byId('supPassword').value;
+    if(code!==byId('supConfirm').value){status.textContent='รหัสไม่ตรงกัน';return;}
+    const submit=this.querySelector('button');
+    submit.disabled=true;
+    try{
+      await admin('/'+select.value+'/password',{code});
+      status.textContent='เปลี่ยนรหัสแล้ว กรุณาเข้าสู่ระบบใหม่';
+      byId('supPassword').value=byId('supConfirm').value='';
+    }catch(err){status.textContent=err.message;}
+    finally{submit.disabled=false;}
+  };
+})();
+</script>
 <script src="admin-visit-sync.js"></script>
 <script src="order-pk.js"></script>
 <script>

@@ -72,6 +72,7 @@
 
     async function workerTeams(){
       var result = await request('/v1/teams', { method:'GET' });
+      (result.supervisors||[]).forEach(function(s){result.teams.push({id:'sup@'+s.id,name:s.name});});
       return {
         ok:true,
         defaultSheet:result.defaultTeamId || '',
@@ -80,10 +81,48 @@
       };
     }
 
+    function supervisor(sheet){return /^sup@\d+$/.test(sheet);}
+    function deviceKey(sheet){return 'cvs.device.'+workerUrl+'.'+sheet;}
+    async function supervisorCall(sheet,action,data,requestId){
+      if(!workerReady()||!supervisor(sheet))throw Error('Invalid supervisor');
+      var key=deviceKey(sheet);
+      var token=localStorage.getItem(key);
+      var path='/v1/supervisors/'+sheet.slice(4)+'/'+action;
+      if(action!=='login'&&!token)throw Object.assign(Error('กรุณาใส่รหัส Sup'),{code:'SUPERVISOR_LOCKED'});
+      try{
+        var result=await workerMutation(path,'POST',Object.assign({},data,{token:action==='login'?undefined:token}),requestId);
+        if(action==='login')localStorage.setItem(key,result.token);
+        if(action==='logout')localStorage.removeItem(key);
+        return result;
+      }catch(e){
+        if(e.code==='SUPERVISOR_LOCKED'&&localStorage.getItem(key)===token){
+          localStorage.removeItem(key);
+          if(action!=='login')root.dispatchEvent(new CustomEvent('sup-locked',{detail:sheet}));
+        }
+        throw e;
+      }
+    }
+    async function supervisorChange(sheet,id,action,body,req){
+      var pair=JSON.parse(decodeURIComponent(id));
+      var field=action==='visits'?'visit':action;
+      var baseVersion=getVersion(sheet,id,field);
+      if(!baseVersion)throw Error('กรุณาโหลดข้อมูล Sup อีกครั้ง');
+      var result=await supervisorCall(sheet,action,Object.assign({},body,{teamId:pair[0],storeId:pair[1],baseVersion:baseVersion}),req);
+      rememberVersion(sheet,id,field,action==='visits'?result.visitVersion:result.version);
+      return result;
+    }
+
     async function workerPlaces(sheetName){
       var key = String(sheetName || ''), ticket = ++storeReadSequence;
       var teamId = encodeURIComponent(key);
-      var result = await request('/v1/teams/' + teamId + '/stores', { method:'GET' });
+      var result;
+      if(supervisor(key)){
+        result=await supervisorCall(key,'stores');
+        result.teamId=key;
+        result.total=result.stores.length;
+        result.visited=result.stores.filter(function(r){return r.visited;}).length;
+        result.remaining=result.total-result.visited;
+      }else result = await request('/v1/teams/' + teamId + '/stores', { method:'GET' });
       if(String(result.teamId || '') !== key) throw new Error('Store response team mismatch');
       // A delayed GET cannot replace versions learned from a newer GET or confirmed write.
       if(ticket <= (acceptedStoreSequence[key] || 0))throw new Error('Stale store response; retry with current data');
@@ -133,6 +172,8 @@
         });
       },
       syncHistory:function(){ return request('/internal/sync-history',{method:'GET'}); },
+      supervisorCall:supervisorCall,
+      hasSupervisorDevice:function(sheet){return !!localStorage.getItem(deviceKey(sheet));},
       mode:function(){ return workerReady() ? 'worker' : 'apps-script'; },
       listTeams:function(){ return workerReady() ? workerTeams() : legacy.listTeams(); },
       getPlaces:function(sheetName){ return workerReady() ? workerPlaces(sheetName) : legacy.getPlaces(sheetName); },
@@ -145,18 +186,21 @@
         return workerSaveReportConfig(account, items, requestId, baseVersion);
       },
       markVisited:async function(id, sheetName, requestId){
+        if(supervisor(sheetName))return supervisorChange(sheetName,id,'visits',{},requestId);
         if(!workerReady()) return legacy.markVisited(id, sheetName, requestId);
         var result = await workerMutation('/v1/teams/' + encodeURIComponent(sheetName) + '/stores/' + encodeURIComponent(id) + '/visits', 'POST', {}, requestId);
         rememberVersion(sheetName, id, 'visit', result.visitVersion);
         return result;
       },
       resetVisits:async function(sheetName, requestId){
+        if(supervisor(sheetName))return supervisorCall(sheetName,'reset',{},requestId);
         if(!workerReady()) return legacy.resetVisits(sheetName, requestId);
         var result = await workerMutation('/v1/teams/' + encodeURIComponent(sheetName) + '/visits/reset', 'POST', {}, requestId);
         acceptedStoreSequence[String(sheetName || '')] = ++storeReadSequence;
         return result;
       },
       saveNoted:async function(id, noted, sheetName, requestId){
+        if(supervisor(sheetName))return supervisorChange(sheetName,id,'noted',{noted:noted},requestId);
         if(!workerReady()) return legacy.saveNoted(id, noted, sheetName, requestId);
         var baseVersion = getVersion(sheetName, id, 'noted');
         if(!baseVersion) throw new Error('Missing noted version; refresh this sheet before retrying');
@@ -165,6 +209,7 @@
         return result;
       },
       updateRoute:async function(id, route, sheetName, requestId){
+        if(supervisor(sheetName))return supervisorChange(sheetName,id,'route',{value:route},requestId);
         if(!workerReady()) return legacy.updateRoute(id, route, sheetName, requestId);
         var baseVersion = getVersion(sheetName, id, 'route');
         if(!baseVersion) throw new Error('Missing route version; refresh this sheet before retrying');
@@ -173,6 +218,7 @@
         return result;
       },
       updateLocation:async function(id, lat, lng, sheetName, requestId){
+        if(supervisor(sheetName))return supervisorChange(sheetName,id,'location',{lat:lat,lng:lng},requestId);
         if(!workerReady()) return legacy.updateLocation(id, lat, lng, sheetName, requestId);
         var baseVersion = getVersion(sheetName, id, 'location');
         if(!baseVersion) throw new Error('Missing location version; refresh this sheet before retrying');

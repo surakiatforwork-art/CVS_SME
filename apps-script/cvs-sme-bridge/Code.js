@@ -804,7 +804,27 @@ function dynamicScope_(name,p,legacy){
   if(!p || (p.sourceSheetId==null && p.spreadsheetId==null)) return legacy.includes(name);
   return !!(p.spreadsheetId && p.sourceSheetId!=null && !excludedTeam_(name));
 }
+function supervisorTab_(name){ return /^\s*sup\s*:/i.test(name); }
+
+function readSupervisor_(sheet){
+  const n=sheet.getLastRow();
+  if(n<2 || n>101 || sheet.getLastColumn()!==2) return null;
+  const rows=sheet.getRange(1,1,n,2).getValues();
+  const [a,b]=rows.shift();
+  if(str_(a)!=='district'||str_(b)!=='enabled') return null;
+  const selected=[], seen=new Set();
+  for(const [raw,flag] of rows){
+    const name=str_(raw), enabled=String(flag).trim().toUpperCase();
+    if(!name && !enabled) continue;
+    if(!name || supervisorTab_(name) || excludedTeam_(name)||seen.has(name)||!['TRUE','FALSE'].includes(enabled)) return null;
+    seen.add(name);
+    if(enabled==='TRUE') selected.push(name);
+  }
+  return selected.length ? selected : null;
+}
+
 function excludedTeam_(name){
+  if(supervisorTab_(name)) return true;
   return /^__|(?:^|[ _-])(backup|archive|template|copy|สำรอง|สำเนา)(?:$|[ _-])/i.test(name);
 }
 function checkedSheet_(name,p){
@@ -820,7 +840,7 @@ function checkedSheet_(name,p){
 }
 function buildDynamicSheetSnapshot_() {
   const ss = getSpreadsheet_();
-  const inventory = [], teams = [];
+  const inventory = [], teams = [], supervisors = [];
   const fieldTimes = fieldMetaIndex_();
   const sheets = ss.getSheets();
   const signature = list=>JSON.stringify(list.map(s=>[String(s.getSheetId()),s.getName(),s.isSheetHidden()]));
@@ -832,6 +852,14 @@ function buildDynamicSheetSnapshot_() {
     inventory.push(item);
     if (name.indexOf('__') === 0) { item.state='internal'; continue; }
     if (s.isSheetHidden()) { item.state='hidden'; continue; }
+    if(supervisorTab_(name)){
+      const districts=readSupervisor_(s);
+      if(districts && /^Sup : \S/.test(name)) {
+        item.reason='SUPERVISOR';
+        supervisors.push({sourceSheetId,name,districts});
+      }else{ item.state='invalid'; item.reason='SUPERVISOR_CONFIG_INVALID'; }
+      continue;
+    }
     if (excludedTeam_(name)) continue;
     // Do not swallow read errors: a failed inventory is not a complete snapshot.
     const m = headerMap_(s);
@@ -877,5 +905,5 @@ function buildDynamicSheetSnapshot_() {
   if(initialSignature!==signature(ss.getSheets())) throw new Error('DYNAMIC_INVENTORY_CHANGED');
   return {complete:true,teamDiscoveryVersion:1,spreadsheetId:ss.getId(),
     visitExpiryBatchVersion:1,fieldReconcileVersion:1,generatedAt:new Date().toISOString(),
-    inventory,teams,reportConfigSets};
+    inventory,teams,reportConfigSets,supervisorVersion:1,supervisors};
 }

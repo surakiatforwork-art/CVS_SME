@@ -216,6 +216,22 @@ try{
  await page.evaluate(()=>{ghostCommitOK=true;});
  await f.locator('#btnSave').click();
  await page.waitForFunction(()=>!$('repOverlay').classList.contains('show'));
+ const beforeSup=await page.evaluate(()=>localStorage.getItem('PT_REPORT_HISTORY_V1'));
+ await page.evaluate(()=>{
+   CURRENT_SHEET='sup@40';
+   window.sheetLabelFor_=()=> 'Sup : นัท';
+   openReport(A);
+ });
+ await page.waitForFunction(()=>REPORT_PREFILL_ACKED&&!$('repRefresh').disabled);
+ assert.equal((await f.locator('#preview').textContent()).split('\n')[1],'Sup : นัท');
+ await f.locator('#btnSave').click();
+ await page.waitForFunction(()=>!$('repOverlay').classList.contains('show'));
+ assert.equal(await page.evaluate(()=>localStorage.getItem('PT_REPORT_HISTORY_V1')),beforeSup);
+ assert.ok(await page.evaluate(()=>localStorage.getItem('PT_REPORT_HISTORY_V1:sup@40')));
+ await page.evaluate(()=>{CURRENT_SHEET='TEAM-A';openReport(A);});
+ await page.waitForFunction(()=>REPORT_PREFILL_ACKED&&!$('repRefresh').disabled);
+ assert.equal((await f.locator('#preview').textContent()).split('\n')[1],'TEAM-A');
+ console.log('Sup report label and history isolation PASS');
  console.log('Auto-close PASS: Copy, LINE, SAVE and failure paths');
  console.log('Ghost Push popup PASS: toggle, exact text, visit setting, long text fallback, clipboard denial, missing coordinates, save failure');
  assert.deepEqual(errors,[]);

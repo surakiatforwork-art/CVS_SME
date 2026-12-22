@@ -74,6 +74,21 @@ try{
  await page.reload();assert.deepEqual((await state()).applied,['12']);assert.equal((await state()).changes,0);
  await open();await clickRoute(11);await page.keyboard.press('Escape');assert.deepEqual((await state()).applied,['12']);
  checks++;
+ await page.evaluate(()=>{
+   window.supDistricts=[];
+   PLACES.forEach((p,i)=>p.district=i%2?'CVSE19':'CVSE20');
+   switchSheet('sup@40');
+ });
+ await open();
+ await page.locator('#supZones input[value="CVSE19"]').check();
+ await clickRoute(2);
+ await page.locator('#routeApply').click();
+ assert.deepEqual((await state()).map,['2']);
+ assert.deepEqual((await state()).all,['2']);
+ await open();
+ await page.locator('#routeClear').click();
+ await page.locator('#routeApply').click();
+ assert.equal((await state()).map.length,13);
  assert.deepEqual(errors,[]);
  console.log('PASS route filter: '+checks+' logic/layout groups (36 viewport/theme/style combinations)');
 }finally{await browser.close();await new Promise(r=>server.close(r));}

@@ -1,6 +1,7 @@
+import {supervisorStatements} from "./supervisor-registry.js";
 import {planTeamRegistry,registryStatements} from "./team-registry.js";
 const dynamic=env=>env.TEAM_DISCOVERY_MODE==="DYNAMIC";
-import { observeVisitExpiry, expiryPolicy } from "./visit-expiry.js";
+import { observeVisitExpiry, expiryPolicy, bangkokCalendarDate } from "./visit-expiry.js";
 import { queueExpiredVisits, projectExpiryPrefix, AUTO_ACTION } from "./visit-expiry-write.js";
 import { policyEnabled, assertReconcileSnapshot, reconcileFields } from "./field-reconcile.js";
 
@@ -52,6 +53,9 @@ export default {
       }
 
       const auth = await authorize(request, env);
+      if(url.pathname.startsWith('/v1/supervisors') && env.SUPERVISOR_ENABLED==='1' && auth.ok && env.DB && env.SESSION_SECRET){
+        return withCors(await supervisorApi(request,env,url.pathname,auth,ctx),request,env);
+      }
       if (!auth.ok) return withCors(json({ ok: false, error: auth.error }, auth.status), request, env);
       if (!env.DB) return withCors(json({ ok: false, error: "D1_NOT_CONFIGURED" }, 503), request, env);
 
@@ -235,7 +239,9 @@ async function getTeams(env) {
   const defaultTeamId = teams.some(team => String(team.id) === configuredDefault)
     ? configuredDefault
     : (teams[0]?.id || "");
-  return json({ ok: true, defaultTeamId, teams });
+  const supervisors=env.SUPERVISOR_ENABLED==='1' ?
+    (await env.DB.prepare('SELECT id,name FROM supervisors WHERE active=1 ORDER BY name').all()).results : [];
+  return json({ ok: true, defaultTeamId, teams, ...(supervisors.length?{supervisors}:{}) });
 }
 
 async function getStores(env, teamId) {
@@ -1876,6 +1882,9 @@ async function handleSheetSnapshot(request, env,context) {
   let storesChanged = 0;
   if(plan){
     statements.push(...registryStatements(env.DB,plan.changes,now));
+    if(env.SUPERVISOR_ENABLED==='1'){
+      statements.push(...supervisorStatements(env.DB,payload,plan.teams));
+    }
   }else{
   const teamsJson = JSON.stringify(normalizedTeams);
   statements.push(env.DB.prepare(
@@ -2114,6 +2123,138 @@ async function handleUserSession(env) {
   return issueSession_("user", env);
 }
 
+async function supervisorPassword(code,salt,secret){
+  const input=await hmacBase64Url(secret,'supervisor-password:'+code);
+  const enc=new TextEncoder();
+  const key=await crypto.subtle.importKey('raw',enc.encode(input),'PBKDF2',false,['deriveBits']);
+  const bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:enc.encode(salt),iterations:100000},key,256);
+  return salt+'.'+base64Url(new Uint8Array(bits));
+}
+
+export async function supervisorApi(request,env,path,auth,ctx){
+  const db=env.DB;
+  const reply=(data,status=200)=>json(data,status,{'cache-control':'private, no-store'});
+  const denied=()=>reply({ok:false,error:'SUPERVISOR_LOCKED'},403);
+  if(!auth?.ok || !env.SESSION_SECRET) return denied();
+  if(path==='/v1/supervisors' && request.method==='GET'){
+    const {results}=await db.prepare('SELECT id,name FROM supervisors WHERE active=1 ORDER BY name').all();
+    return reply({ok:true,supervisors:results});
+  }
+  const route=path.match(/^\/v1\/supervisors\/(\d+)\/(password|login|logout|stores|route|location|noted|visits|reset)$/);
+  if(!route || request.method!=='POST') return reply({ok:false,error:'NOT_FOUND'},404);
+  const [,id,action]=route;
+  const body=await parseJsonBody(request);
+  if(action==='password'){
+    if(auth.role!=='admin'||env.ENABLE_ADMIN_MUTATIONS!=='1')return denied();
+    if(typeof body.code!=='string'||body.code.trim().length<6||body.code.length>128)
+      return reply({ok:false,error:'INVALID_PASSWORD_LENGTH'},400);
+    const hash=await supervisorPassword(body.code,crypto.randomUUID(),env.SESSION_SECRET);
+    const [result]=await db.batch([
+      db.prepare('UPDATE supervisors SET password_hash=?,auth_version=auth_version+1 WHERE id=? AND active=1').bind(hash,id),
+      db.prepare('DELETE FROM supervisor_sessions WHERE supervisor_id=?').bind(id)
+    ]);
+    return result.meta.changes===1?reply({ok:true}):denied();
+  }
+  if(action==='login'){
+    const rate=await readLoginRate_(request,env,'sup:'+id+':');
+    if(rate.blocked)return reply({ok:false,error:'LOGIN_RATE_LIMITED'},429);
+    const profile=await db.prepare('SELECT password_hash,auth_version FROM supervisors WHERE id=? AND active=1').bind(id).first();
+    if(!profile?.password_hash || typeof body.code!=='string'||body.code.length>128 ||
+       !safeEqual(profile.password_hash,await supervisorPassword(body.code,profile.password_hash.split('.')[0],env.SESSION_SECRET))){
+      await recordFailedLogin_(rate,env);
+      return denied();
+    }
+    const token=crypto.randomUUID()+crypto.randomUUID();
+    const hash=await hmacBase64Url(env.SESSION_SECRET,'sup-device:'+token);
+    await db.prepare('INSERT INTO supervisor_sessions(token_hash,supervisor_id,auth_version,created_at) VALUES(?,?,?,?)')
+      .bind(hash,id,profile.auth_version,new Date().toISOString()).run();
+    await clearLoginRate_(rate,env);
+    return reply({ok:true,token});
+  }
+  if(typeof body.token!=='string'||body.token.length!==72)return denied();
+  const hash=await hmacBase64Url(env.SESSION_SECRET,'sup-device:'+body.token);
+  if(action==='logout'){
+    await db.prepare('DELETE FROM supervisor_sessions WHERE supervisor_id=? AND token_hash=?').bind(id,hash).run();
+    return reply({ok:true});
+  }
+  const scope=`SELECT g.team_id FROM supervisor_sessions a JOIN supervisors p ON a.supervisor_id=p.id
+    AND a.auth_version=p.auth_version JOIN supervisor_teams g ON g.supervisor_id=p.id
+    JOIN teams t ON t.team_id=g.team_id AND t.active=1
+    WHERE a.token_hash=? AND p.id=? AND p.active=1`;
+  if(action!=='stores'){
+    const requestId=requireIdempotencyKey(request);
+    const now=new Date().toISOString();
+    if(action==='reset'){
+      if(!await db.prepare(scope).bind(hash,id).first())return denied();
+      await db.prepare(`UPDATE supervisor_store_state SET visited=0,last_visited_date=NULL,
+        visit_version=visit_version+1,updated_at=? WHERE supervisor_id=? AND visited=1 AND team_id IN (${scope})`)
+        .bind(now,id,hash,id).run();
+      return reply({ok:true});
+    }
+    const {teamId,storeId}=body;
+    if(typeof teamId!=='string'||typeof storeId!=='string')return denied();
+    const valid=`SELECT 1 FROM stores WHERE team_id=? AND store_id=? AND source_active=1 AND team_id IN (${scope})`;
+    const args=[teamId,storeId,hash,id];
+    if(!await db.prepare(valid).bind(...args).first())return denied();
+    if(action==='route'||action==='location'){
+      await enforceScope(env,{name:action,teamId,storeId});
+      const baseVersion=requireBaseVersion(body);
+      if(action==='location')return mutateLocation(env,teamId,storeId,body,requestId,ctx);
+      if(typeof body.value!=='string')return reply({ok:false,error:'INVALID_ROUTE'},400);
+      return mutateStoreField(env,{teamId,storeId,requestId,field:'route',value:body.value.trim(),
+        baseVersion,bridgeAction:'updateRoute',bridgeValueKey:'route'},ctx);
+    }
+    const note=action==='noted';
+    if(note&&(typeof body.noted!=='string'||body.noted.length>64000))return reply({ok:false,error:'INVALID_NOTE'},400);
+    const field=note?'noted':'visited', version=note?'noted_version':'visit_version';
+    const base=Number(requireBaseVersion(body));
+    if(!Number.isSafeInteger(base)||base<0)return denied();
+    const value=note?body.noted:1;
+    const receipt=note?'noted_request':'visit_request';
+    const requestKey=await hashVersion(JSON.stringify([requestId,value]));
+    const prior=await db.prepare(`SELECT ${version} AS version FROM supervisor_store_state
+      WHERE supervisor_id=? AND team_id=? AND store_id=? AND ${receipt}=?`)
+      .bind(id,teamId,storeId,requestKey).first();
+    if(prior)return reply({ok:true,version:String(prior.version),visitVersion:String(prior.version)});
+    const result=await db.prepare(`INSERT INTO supervisor_store_state
+      (supervisor_id,team_id,store_id,${field},${version},updated_at,last_visited_date,${receipt})
+      SELECT ?,?,?,?,1,?,?,? WHERE EXISTS (${valid}) AND (?=0 OR EXISTS
+        (SELECT 1 FROM supervisor_store_state WHERE supervisor_id=? AND team_id=? AND store_id=?))
+      ON CONFLICT(supervisor_id,team_id,store_id) DO UPDATE SET
+      ${field}=excluded.${field},${version}=${version}+1,updated_at=excluded.updated_at,${receipt}=excluded.${receipt}
+      ${note?'':',last_visited_date=excluded.last_visited_date'} WHERE ${version}=? RETURNING ${version} AS version`)
+      .bind(id,teamId,storeId,value,now,note?null:bangkokCalendarDate(),requestKey,...args,base,id,teamId,storeId,base).first();
+    if(!result)return reply({ok:false,error:'VERSION_CONFLICT'},409);
+    return reply({ok:true,version:String(result.version),visitVersion:String(result.version),lastVisitedDate:bangkokCalendarDate()});
+  }
+  const cycle=expiryPolicy({...env,registryIds:(await db.prepare(scope).bind(hash,id).all()).results.map(t=>t.team_id)});
+  if(cycle?.mode==='ON'){
+    await db.prepare(`UPDATE supervisor_store_state SET visited=0,visit_version=visit_version+1,updated_at=?
+      WHERE supervisor_id=? AND visited=1 AND team_id IN (${scope}) AND team_id IN (SELECT value FROM json_each(?))
+      AND date(last_visited_date,'+'||?||' days')<=?`)
+      .bind(new Date().toISOString(),id,hash,id,JSON.stringify(cycle.teamIds),cycle.days,bangkokCalendarDate()).run();
+  }
+  const {results}=await db.prepare(`SELECT s.team_id,s.store_id,s.name,s.account,s.number,s.account_name,
+    s.lat,s.lng,s.maps_url,s.route,s.route_version,s.location_version,t.name AS district,
+    s.visited AS employee_visited,s.last_visited_date AS employee_date,
+    p.name AS supervisor,u.visited,u.last_visited_date,u.noted,u.noted_version,u.visit_version
+    FROM supervisor_sessions a JOIN supervisors p ON a.supervisor_id=p.id AND p.auth_version=a.auth_version
+    JOIN supervisor_teams g ON g.supervisor_id=p.id JOIN teams t ON t.team_id=g.team_id AND t.active=1
+    JOIN stores s ON s.team_id=t.team_id AND s.source_active=1
+    LEFT JOIN supervisor_store_state u ON u.supervisor_id=p.id AND u.team_id=t.team_id AND u.store_id=s.store_id
+    WHERE a.token_hash=? AND p.id=? AND p.active=1 ORDER BY t.name,CAST(s.store_id AS INTEGER),s.store_id`).bind(hash,id).all();
+  if(!results.length)return denied();
+  return reply({ok:true,name:results[0].supervisor,stores:results.map(r=>({
+    id:encodeURIComponent(JSON.stringify([r.team_id,r.store_id])),sourceTeam:r.team_id,sourceId:r.store_id,district:r.district,
+    name:r.name,account:r.account,number:r.number,account_name:r.account_name,lat:r.lat,lng:r.lng,
+    mapsUrl:r.maps_url,route:r.route,routeVersion:r.route_version,locationVersion:r.location_version,
+    employeeVisited:!!r.employee_visited,employeeLastVisitedDate:r.employee_date||'',
+    visited:!!r.visited,lastVisitedDate:r.last_visited_date||'',noted:r.noted||'',
+    notedVersion:String(r.noted_version||0),visitVersion:String(r.visit_version||0),
+    ...(cycle?.mode==='ON'&&cycle.teamIds.includes(r.team_id)?{visitExpiryDays:cycle.days}:{})
+  }))});
+}
+
 async function handleLogin(request, env) {
   if (!env.SESSION_SECRET || !env.ADMIN_ACCESS_CODE) {
     return json({ok:false,error:"SESSION_AUTH_NOT_CONFIGURED"},503);
@@ -2150,10 +2291,10 @@ async function issueSession_(role, env) {
   });
 }
 
-async function readLoginRate_(request, env) {
+async function readLoginRate_(request, env,scope='') {
   if (!env.DB || !env.SESSION_SECRET) return {key:"",blocked:false,attempts:0,windowStart:0};
   const ip = String(request.headers.get("CF-Connecting-IP") || request.headers.get("x-forwarded-for") || "unknown").split(",")[0].trim();
-  const key = (await hmacBase64Url(env.SESSION_SECRET, "login-rate:" + ip)).slice(0,40);
+  const key = (await hmacBase64Url(env.SESSION_SECRET, "login-rate:" + scope + ip)).slice(0,40);
   const now = Date.now();
   const windowMs = 15 * 60 * 1000;
   await env.DB.prepare("DELETE FROM auth_login_attempts WHERE updated_at<?")

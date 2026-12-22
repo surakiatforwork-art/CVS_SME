@@ -986,9 +986,11 @@
 
   const LEGACY_STORE_FORM = "PT_REPORT_FORM_V1";
   // Popup and the standalone page have different drafts, so opening a store report never clears the standalone draft.
-  const STORE_FORM = EMBED ? "PT_REPORT_FORM_EMBED_V1" : "PT_REPORT_FORM_DIRECT_V2";
-  const STORE_HISTORY = "PT_REPORT_HISTORY_V1";
-  const STORE_HISTORY_DELETED = "PT_REPORT_HISTORY_DELETED_V1";
+  const supKey = /^sup@\d+$/.test(QUERY.get('sup')) && window.parent!==window ? QUERY.get('sup') : '';
+  const supSuffix = supKey ? ':'+supKey : '';
+  const STORE_FORM = (EMBED ? "PT_REPORT_FORM_EMBED_V1" : "PT_REPORT_FORM_DIRECT_V2")+supSuffix;
+  const STORE_HISTORY = "PT_REPORT_HISTORY_V1"+supSuffix;
+  const STORE_HISTORY_DELETED = "PT_REPORT_HISTORY_DELETED_V1"+supSuffix;
   const STORE_UI = "PT_REPORT_UI_V1";
   const STORE_REPORT_CONFIG_CACHE = "PT_REPORT_CONFIG_CACHE_V1";
   const STORE_SKU_GLOBAL = "PT_REPORT_SKU_GLOBAL_V1";
@@ -2506,6 +2508,7 @@
 
   function reportTeamLine(){
     const sheetName = safeText(embedPrefillContext.sheetName).trim();
+    if(supKey && sheetName===supKey)return QUERY.get('supName')||sheetName;
     return sheetName || TEAM_REPORT;
   }
 
@@ -3308,7 +3311,7 @@
 
     const lines = [];
     lines.push(`สรุปงาน วันที่ ${dateLine}`);
-    lines.push(TEAM_SUMMARY);
+    lines.push(supKey?QUERY.get('supName'):TEAM_SUMMARY);
     lines.push("");
 
     selectedItems.forEach((item, idx) => {
@@ -3682,6 +3685,7 @@
 
       // Date and date mode are deliberately outside the per-store saved state.
       embedPrefillContext = { placeId: String(payload.placeId), reportToken: token, sheetName: String(payload.sheetName) };
+      updatePreview();
       setStatus(payload.configVerified && !excluded.length ? "ok" : "wait",
         excluded.length ? "มีรายการที่ไม่ได้ใช้งานใน Config ปัจจุบัน: " + excluded.length :
         payload.configVerified ? "โหลดข้อมูลครบแล้ว" : "ใช้ Config ที่บันทึกไว้/ในเครื่อง");
