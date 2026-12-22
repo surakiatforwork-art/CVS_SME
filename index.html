@@ -1135,6 +1135,8 @@
       font-size:12px;
       font-weight:800;
     }
+    #locationEditOverlay .map-fab:disabled{opacity:.55;cursor:default}
+    #editGpsStatus:empty{display:none}
     #locationEditMap{
       width:100%;
       height:min(56dvh,560px);
@@ -1878,7 +1880,14 @@
       <button class="store-edit-close" type="button" data-store-edit-close="location">ปิด</button>
     </div>
     <div class="store-edit-body">
-      <div id="locationEditMap" aria-label="แผนที่ปรับตำแหน่งร้าน"></div>
+      <div style="position:relative;isolation:isolate">
+        <div id="locationEditMap" aria-label="แผนที่ปรับตำแหน่งร้าน"></div>
+        <div class="map-fab-controls"><div class="map-fab-bottom">
+          <button type="button" class="map-fab" id="editFit" title="จัดเฟรมตำแหน่งฉันกับหมุดเดิม" aria-label="จัดเฟรมตำแหน่งฉันกับหมุดเดิม" disabled><svg class="cvs-icon" data-icon="frame" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg></button>
+          <button type="button" class="map-fab" id="editMe" title="ใช้ตำแหน่งของฉัน" aria-label="ใช้ตำแหน่งของฉัน" disabled><svg class="cvs-icon" data-icon="locate" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg></button>
+        </div></div>
+      </div>
+      <div id="editGpsStatus" role="status" class="store-edit-hint"></div>
       <label class="store-edit-label" for="locationEditInput">พิกัด lat,lng</label>
       <input id="locationEditInput" class="store-edit-input" type="text" autocomplete="off" placeholder="13.123456, 100.123456">
       <p class="store-edit-hint">ลากหมุดบนแผนที่ หรือกรอกพิกัดเอง แล้วกดบันทึก</p>
@@ -3357,6 +3366,7 @@
       locationEditMarker.setLatLng(point);
     }else{
       locationEditMarker = L.marker(point, { draggable:true }).addTo(locationEditMap);
+      locationEditMarker.on('dragstart',function(){ resetEditGps_(true); });
       locationEditMarker.on('dragend', function(){
         var ll = locationEditMarker.getLatLng();
         $('locationEditInput').value = locationEditorText_(ll.lat, ll.lng);
@@ -3366,22 +3376,74 @@
     if(moveMap) locationEditMap.setView(point, Math.max(locationEditMap.getZoom() || 16, 16));
   }
 
+  var editGpsRequest = 0, editOriginal = null, editGpsLayers = [];
+  function resetEditGps_(ready){
+    ++editGpsRequest;
+    $('editMe').disabled = !ready;
+    $('editFit').disabled = !ready || !editOriginal;
+    $('editGpsStatus').textContent = '';
+    editGpsLayers.forEach(function(layer){ layer.remove(); });
+    editGpsLayers = [];
+  }
+
+  function locateInEditor_(fit){
+    if(!locationEditPlace || locationEditSaving || !locationEditMap || (fit && !editOriginal)) return;
+    resetEditGps_(false);
+    var request = editGpsRequest;
+    var status = $('editGpsStatus');
+    status.textContent = 'กำลังค้นหาตำแหน่ง…';
+    function fail(err){
+      if(request !== editGpsRequest) return;
+      resetEditGps_(true);
+      status.textContent = err && err.code === 1 ? 'กรุณาอนุญาตให้เว็บไซต์เข้าถึงตำแหน่ง' :
+        err && err.code === 3 ? 'ค้นหาตำแหน่งหมดเวลา ลองอีกครั้ง' : 'หาตำแหน่งไม่ได้ กรุณาตรวจสอบ GPS';
+    }
+    function found(pos){
+      if(request !== editGpsRequest || locationEditSaving) return;
+      var c = pos.coords;
+      if(!c || !Number.isFinite(c.latitude) || Math.abs(c.latitude)>90 ||
+         !Number.isFinite(c.longitude) || Math.abs(c.longitude)>180) return fail();
+      resetEditGps_(true);
+      var here = [c.latitude,c.longitude];
+      if(fit){
+        editGpsLayers = [L.circleMarker(editOriginal,{interactive:false,radius:11,color:'#b45309',weight:3,fillOpacity:.2}).addTo(locationEditMap),
+          L.circleMarker(here,{interactive:false,pane:'tooltipPane',radius:7,color:'#fff',fillColor:'#2563eb',fillOpacity:1}).addTo(locationEditMap)];
+        locationEditMap.fitBounds([editOriginal,here],{paddingTopLeft:[45,50],paddingBottomRight:[68,36],maxZoom:18,animate:false});
+        status.textContent = 'น้ำเงิน = ตำแหน่งฉัน · ส้ม = หมุดเดิม';
+      }else{
+        setLocationEditorMarker_(here[0],here[1],true);
+        status.textContent = 'เลือกตำแหน่งของฉันแล้ว ยังไม่ได้บันทึก';
+      }
+      if(Number.isFinite(c.accuracy)) status.textContent += ' (±' + Math.ceil(c.accuracy) + ' ม.)';
+    }
+    try{
+      navigator.geolocation.getCurrentPosition(found,fail,{enableHighAccuracy:true,maximumAge:0,timeout:15000});
+    }catch(e){ fail(e); }
+  }
+  $('editFit').addEventListener('click',function(){ locateInEditor_(true); });
+  $('editMe').addEventListener('click',function(){ locateInEditor_(false); });
+  $('locationEditInput').addEventListener('input',function(){ resetEditGps_(true); });
+
   function closeLocationEditor(){
     if(locationEditSaving) return;
     $('locationEditOverlay').classList.remove('show');
     $('locationEditOverlay').setAttribute('aria-hidden', 'true');
+    resetEditGps_(false);
     locationEditPlace = null;
   }
 
   function openLocationEditor(place){
     if(!place) return;
     locationEditPlace = place;
+    editOriginal = hasLatLng_(place) && String(place.lat).trim() && String(place.lng).trim() &&
+      parseEditorLatLng_(place.lat + ',' + place.lng) ? [Number(place.lat),Number(place.lng)] : null;
+    resetEditGps_(false);
     $('locationEditSub').textContent = editorPlaceLabel_(place);
     $('locationEditOverlay').classList.add('show');
     $('locationEditOverlay').setAttribute('aria-hidden', 'false');
 
     setTimeout(function(){
-      if(!locationEditPlace || !$('locationEditOverlay').classList.contains('show')) return;
+      if(locationEditPlace !== place || !$('locationEditOverlay').classList.contains('show')) return;
       var point = hasLatLng_(place)
         ? { lat:Number(place.lat), lng:Number(place.lng) }
         : (currentLatLng || (map ? (function(){ var c = map.getCenter(); return { lat:c.lat, lng:c.lng }; })() : { lat:13.7563, lng:100.5018 }));
@@ -3393,13 +3455,14 @@
           attribution:'&copy; OpenStreetMap'
         }).addTo(locationEditMap);
         locationEditMap.on('click', function(ev){
+          resetEditGps_(true);
           setLocationEditorMarker_(ev.latlng.lat, ev.latlng.lng, false);
         });
       }
       locationEditMap.invalidateSize();
       locationEditMap.setView([point.lat, point.lng], 16);
       setLocationEditorMarker_(point.lat, point.lng, false);
-      $('locationEditInput').focus();
+      resetEditGps_(true);
     }, 0);
   }
 
@@ -3416,6 +3479,7 @@
       return;
     }
 
+    resetEditGps_(true);
     locationEditSaving = true;
     setEditorSaving_('location', true);
     try{
