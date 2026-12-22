@@ -56,6 +56,13 @@ try{
    await page.evaluate(([s,m])=>{document.documentElement.setAttribute('data-cvs-style',s);CVSAppearance.setMode(m);},[style,mode]);
    for(const [width,height] of [[320,568],[360,800],[390,844],[430,932],[720,960],[1280,800]]){
     await page.setViewportSize({width,height});await page.evaluate(()=>layout());
+    for(const id of ['sheetLabel','sortLabel','routeLabel']){
+      const visible=await page.locator('#'+id).evaluate(el=>{
+        const box=el.getBoundingClientRect();
+        return !!el.textContent.trim() && box.width>0 && box.height>0 && getComputedStyle(el).visibility==='visible';
+      });
+      assert.ok(visible,id+' hidden: '+style+' '+mode+' '+width);
+    }
     const geometry=()=>page.evaluate(()=>{const h=document.querySelector('header').getBoundingClientRect(),d=$('routeDrop').getBoundingClientRect(),a=$('routeApply').getBoundingClientRect(),t=document.querySelector('.bottom-tabs').getBoundingClientRect(),g=$('routeList').getBoundingClientRect();return {header:h.height,drop:d.toJSON(),apply:a.toJSON(),tabs:t.top,grid:g.toJSON(),cols:getComputedStyle($('routeList')).gridTemplateColumns,scroll:document.documentElement.scrollWidth,inner:innerWidth};});
     const before=await geometry();await open();const after=await geometry();
     assert.equal(after.header,before.header,JSON.stringify({style,mode,width,height,before,after}));
