@@ -229,6 +229,49 @@ try{
  console.log('Phase3B isolated GC metrics '+JSON.stringify({after,afterMap,afterReport,mapCycles:40,reportCycles:40}));
  console.log('Phase3B lifecycle GC metrics '+JSON.stringify({before,after,cycles:25}));
  assert.equal(await page.evaluate(()=>document.querySelectorAll('#repFrame').length===1&&markerById.size===2&&fixtureGps.watches.size===0),true);
+ // Stress the actual full-page Leaflet DOM + appearance observer under
+ // CPU throttling, including a wide Sup viewport with all 2,064 fixture stores.
+ await page.evaluate(()=>setPage('map'));await settle();await delay(100);
+ await cdp.send('Emulation.setCPUThrottlingRate',{rate:4});
+ const supStress=await page.evaluate(async()=>{
+  const frames=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+  CURRENT_SHEET='sup@40';supDistricts=[];$('q').value='';$('routeFilter').selectedIndex=0;
+  PLACES=Array.from({length:2064},(_,i)=>({
+    id:'synthetic-'+i,sourceId:String(i),district:'CVSE20',name:'Fixture Store '+i,
+    account:'7-ELEVEN',number:String(i),lat:13.7+Math.floor(i/48)*.0002,lng:100.5+(i%48)*.0002,
+    route:'1',visited:false
+  }));
+  META={total:2064,visited:0,remaining:2064};mapState.userInteracted=true;mapState.autoFitted=true;
+  map.setView([13.704,100.504],11,{animate:false});
+  const samples=[];let start=performance.now();renderMap();await frames();
+  samples.push(+(performance.now()-start).toFixed(1));
+  const wide=markerById.size;
+  const firstNotice=$('supMapDensityNotice').textContent;
+  const store=PLACES.find(p=>!markerById.has(p.id));
+  renderMap(false,store.id);const pin=markerById.get(store.id);
+  pin.openPopup();await frames();
+  const popupActions=!!document.querySelector('.map-report .cvs-icon');
+  let kept=true,max=wide;
+  for(let i=0;i<5;i++){
+    map.panBy([i%2?30:-30,0],{animate:false});
+    await new Promise(r=>setTimeout(r,120));
+    start=performance.now();renderMap();await frames();
+    samples.push(+(performance.now()-start).toFixed(1));
+    kept=kept&&pin.isPopupOpen()&&markerById.get(store.id)===pin;
+    max=Math.max(max,markerById.size);
+  }
+  map.closePopup();
+  // Actual Sup list access remains complete. On map, no hidden list rebuild.
+  renderList();const deferred=gpsListDeferred_;
+  // Restore fixture sheet before leaving, so no live or supervisor backend call occurs.
+  return {wide,max,kept,popupActions,deferred,total:PLACES.length,firstNotice,samples};
+ });
+ await cdp.send('Emulation.setCPUThrottlingRate',{rate:1});
+ assert.equal(supStress.wide,160);assert.equal(supStress.max,160);
+ assert.equal(supStress.total,2064);assert.equal(supStress.kept,true);
+ assert.equal(supStress.popupActions,true);assert.equal(supStress.deferred,true);
+ assert.ok(supStress.firstNotice.includes('160/2064'));
+ console.log('Sup full-page 4x CPU stress PASS '+JSON.stringify(supStress));
  assert.deepEqual(errors,[]);
  assert.equal(writes.length,0);
  console.log('Phase3B full-page browser PASS: deferred startup, exact cache writes, stale refresh guard, route/stat reuse, latest response, pending overlays, uncached sheet failure, scoped reset, GPS lifecycle, report iframe race, 25 cycles; zero writes');

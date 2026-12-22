@@ -504,6 +504,12 @@
     #map{height:clamp(360px, 72dvh, 820px); width:100%}
     .map-stage{position:relative;min-width:0;min-height:0;width:100%}
     body.map-open #pageMap.active .map-stage{flex:1 1 auto;display:flex;flex-direction:column}
+    .sup-map-density{position:absolute;top:12px;left:52px;right:64px;z-index:650;
+      width:fit-content;max-width:calc(100% - 116px);margin-inline:auto;box-sizing:border-box;
+      background:var(--cvs-surface,#fff);color:var(--cvs-text,#123d36);border:1px solid var(--cvs-line,#c9ddd7);
+      border-radius:10px;padding:6px 9px;font-size:11px;line-height:1.35;font-weight:700;
+      text-align:center;box-shadow:0 2px 8px #0002;pointer-events:none}
+    .sup-map-density[hidden],body.map-popup-open .sup-map-density{display:none!important}
     .map-fab-controls{position:absolute;inset:0;z-index:700;pointer-events:none;--map-fab-size:44px;--map-fab-edge:12px}
     .map-fab-bottom{position:absolute;right:var(--map-fab-edge);bottom:24px;display:flex;flex-direction:column;gap:10px;pointer-events:none}
     .map-fab-controls .map-history-fab{position:absolute;top:12px;right:var(--map-fab-edge)}
@@ -1680,6 +1686,7 @@
       </div>
       <div class="map-stage">
         <div id="map"></div>
+        <div id="supMapDensityNotice" class="sup-map-density" role="status" aria-live="polite" hidden></div>
         <div class="map-fab-controls" role="group" aria-label="เครื่องมือแผนที่">
           <button id="mapHistoryFab" class="map-fab map-history-fab" type="button" aria-label="เปิดประวัติ Report" title="เปิดประวัติ Report"><svg class="cvs-icon" data-icon="history" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5M12 7v5l3 2"/></svg></button>
           <div class="map-fab-bottom">
@@ -2643,6 +2650,7 @@
       PLACES=[];META={total:0,visited:0,remaining:0,rev:null};
       $('meta').textContent='รวม: — | ไปแล้ว: —';
       renderMap._previous=null;renderList._previous=null;
+      var densityNotice=$('supMapDensityNotice');if(densityNotice)densityNotice.hidden=true;
       if(placesLayer)placesLayer.clearLayers();
       markerById.clear();
       $('routeFilter').innerHTML='<option value="">ทุก Route</option>';
@@ -3311,7 +3319,7 @@
             map.setView([Number(place.lat), Number(place.lng)], Math.max(map.getZoom(), MAP_VIEWPORT_MARKERS.focusZoom), { animate:false });
           }catch(e){}
         }
-        renderMap();
+        renderMap(false, String(place && place.id));
         var marker = markerById.get(String(place && place.id));
         if(marker){
           try{
@@ -4151,13 +4159,18 @@
     REPORT_PREFILL_ACKED = false;
 
     if(place){
-      var subtitle = '[' + (place.id || '-') + '] ' + (place.name || '');
+      // Sup IDs are encoded composite keys used only for identity/storage.
+      // Match the visible source ID in the list, never expose that key in the title.
+      var displayId = /^sup@/.test(CURRENT_SHEET) ? (place.sourceId || place.number || '-') : (place.id || '-');
+      var subtitle = '[' + displayId + '] ' + (place.name || place.account_name || '');
       var a = place.account ? (' | ' + place.account) : '';
       var n = place.number ? (' | ' + place.number) : '';
       var an = place.account_name ? (' | ' + place.account_name) : '';
       $('repSub').textContent = subtitle + a + n + an;
+      $('repSub').title = $('repSub').textContent;
     }else{
       $('repSub').textContent = '—';
+      $('repSub').title = '';
     }
 
     setReportPrefillLoading_(true);
@@ -4740,12 +4753,17 @@
     }catch(e){}
   }
 
-  function renderMap(forceFull){
+  function renderMap(forceFull, focusId){
     if(!map || !placesLayer) return;
-
+    var supMode=/^sup@/.test(CURRENT_SHEET);
+    var pageMap=document.getElementById('pageMap');
+    // Don't build Leaflet DOM while its container is hidden/zero-sized.
+    if(supMode && pageMap && !pageMap.classList.contains('active'))return;
     var allItems = filteredPlaces(true).filter(hasLatLng_);
+    if(supMode)allItems=allItems.filter(p=>Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng)) &&
+      Math.abs(Number(p.lat))<=90 && Math.abs(Number(p.lng))<=180);
     var items = allItems;
-    var viewport=MAP_VIEWPORT_MARKERS.enabled || /^sup@/.test(CURRENT_SHEET);
+    var viewport=MAP_VIEWPORT_MARKERS.enabled || supMode;
     var previous=renderMap._previous;
     var sameContext=previous && previous.map===map && previous.layer===placesLayer &&
       previous.sheet===String(CURRENT_SHEET||'');
@@ -4753,12 +4771,68 @@
     if(sameContext)markerById.forEach(function(mk,id){
       if(mk.isPopupOpen && mk.isPopupOpen())openId=id;
     });
+    var viewBounds=null, paddedBounds=null;
     if(viewport){
-      var bounds = map.getBounds();
-      if(bounds && bounds.isValid()){
-        bounds = bounds.pad(MAP_VIEWPORT_MARKERS.padding);
-        items = items.filter(function(place){ return String(place.id)===openId || bounds.contains([Number(place.lat), Number(place.lng)]); });
+      viewBounds=map.getBounds();
+      if(viewBounds && viewBounds.isValid()){
+        paddedBounds=viewBounds.pad(MAP_VIEWPORT_MARKERS.padding);
+        items=items.filter(function(place){
+          var id=String(place.id);
+          return id===openId || id===focusId || paddedBounds.contains([Number(place.lat),Number(place.lng)]);
+        });
       }
+    }
+    // The entire Sup sheet can fit inside one viewport. Bound DOM work even
+    // in that case. These are individual pins, not clusters or altered data.
+    var candidateCount=items.length, maxSupPins=160;
+    if(supMode && candidateCount>maxSupPins){
+      var selected=[], chosen=new Set();
+      function take(place){
+        var id=String(place.id);
+        if(selected.length<maxSupPins && !chosen.has(id)){selected.push(place);chosen.add(id);}
+      }
+      // Retain the open popup and always include a store explicitly opened from the list.
+      items.forEach(p=>{if(String(p.id)===openId || String(p.id)===focusId)take(p);});
+      function takeSpread(pool, bounds){
+        pool=pool.filter(p=>!chosen.has(String(p.id)));
+        var room=maxSupPins-selected.length;
+        if(room<=0)return;
+        if(pool.length<=room){pool.forEach(take);return;}
+        if(!bounds){pool.slice(0,room).forEach(take);return;}
+        // Round-robin across geographic cells, preferring existing pins within
+        // each cell. Avoid a center-only sample or losing the entire far side.
+        var side=Math.max(1,Math.floor(Math.sqrt(room)));
+        var bins=Array.from({length:side*side},()=>({old:[],fresh:[],oi:0,fi:0}));
+        var south=bounds.getSouth(),west=bounds.getWest();
+        var height=Math.max(1e-9,bounds.getNorth()-south),width=Math.max(1e-9,bounds.getEast()-west);
+        pool.forEach(function(p){
+          var row=Math.max(0,Math.min(side-1,Math.floor((Number(p.lat)-south)/height*side)));
+          var col=Math.max(0,Math.min(side-1,Math.floor((Number(p.lng)-west)/width*side)));
+          var bin=bins[row*side+col];
+          (sameContext && markerById.has(String(p.id))?bin.old:bin.fresh).push(p);
+        });
+        while(selected.length<maxSupPins){
+          var added=false;
+          for(var bin of bins){
+            if(selected.length>=maxSupPins)break;
+            var p=bin.oi<bin.old.length?bin.old[bin.oi++]:bin.fi<bin.fresh.length?bin.fresh[bin.fi++]:null;
+            if(p){take(p);added=true;}
+          }
+          if(!added)break;
+        }
+      }
+      // Use the actual on-screen area first; padded off-screen pins are only extras.
+      var onScreen=viewBounds && paddedBounds?items.filter(p=>viewBounds.contains([Number(p.lat),Number(p.lng)])):items;
+      takeSpread(onScreen,viewBounds);
+      if(selected.length<maxSupPins)takeSpread(items,paddedBounds);
+      items=selected;
+    }
+    var notice=document.getElementById('supMapDensityNotice');
+    if(notice){
+      var limited=supMode && candidateCount>maxSupPins;
+      var msg=limited?'แสดงหมุดบางส่วน ('+items.length+'/'+candidateCount+') • ซูมเข้าหรือกรองเขต':'';
+      if(notice.textContent!==msg)notice.textContent=msg;
+      notice.hidden=!limited;
     }
     // In Sup/viewport mode reconcile the visible ID set, retaining overlapping markers.
     // Employees keep the original ordered-set incremental behavior.
@@ -4864,7 +4938,7 @@
       renderMap._previous=null;
       if(!reuse)throw err;
       renderMap._previous=previous; // Keep sheet identity for the full rebuild.
-      return renderMap(true);
+      return renderMap(true, focusId);
     }
     renderMap._previous={mode:MAP_MARKER_RENDERER.mode,viewport:viewport,map:map,layer:placesLayer,sheet:String(CURRENT_SHEET||''),ids:ids};
     if(!reuse && openId!==null && markerById.has(openId)){

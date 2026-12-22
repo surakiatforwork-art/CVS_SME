@@ -77,6 +77,7 @@ try{
  const check=async(sel,expected)=>assert.equal(await f.locator(sel).isChecked(),expected,sel);
  const refresh=async()=>{await page.locator('#repRefresh').click();await page.waitForFunction(()=>!$('repRefresh').disabled);};
  const sku1='[data-sku-id="sku1"]',sku2='[data-sku-id="sku2"]';
+ assert.ok((await page.locator('#repSub').textContent()).startsWith('[A] A'));
  assert.equal(await value('note'),'saved A');
  await check(sku1+' [data-role="check"]',true);
  await check(sku1+' [data-role="order-check"]',true);
@@ -246,11 +247,20 @@ try{
  const beforeSup=await page.evaluate(()=>localStorage.getItem('PT_REPORT_HISTORY_V1'));
  await page.evaluate(()=>{
    CURRENT_SHEET='sup@40';
+   window.employeeA=A;
+   A={...A,id:encodeURIComponent(JSON.stringify(['CVSE20',A.id])),sourceId:A.id,district:'CVSE20',name:'7-ELEVEN Fixture Sup Store'};
+   localPlaces=[A,B];remotePlaces=[A,B];
    window.sheetLabelFor_=()=> 'Sup : นัท';
    openReport(A);
  });
  await page.waitForFunction(()=>REPORT_PREFILL_ACKED&&!$('repRefresh').disabled);
  assert.equal((await f.locator('#preview').textContent()).split('\n')[1],'Sup : นัท');
+ const supHeader=await page.locator('#repSub').textContent();
+ assert.ok(supHeader.startsWith('[A] 7-ELEVEN Fixture Sup Store'));
+ assert.ok(!supHeader.includes('%5B'));
+ assert.equal(await page.locator('#repSub').getAttribute('title'),supHeader);
+ assert.ok(await page.evaluate(()=>REPORT_SESSION.placeId===A.id),'internal store identity unchanged');
+ console.log('Sup title displays source ID and shop name, not encoded key');
  assert.equal(await f.locator('#skuFormOrderGrouped').getAttribute('aria-pressed'),'true');
  assert.equal(await f.locator('#reportCopyOrderSlip').getAttribute('aria-pressed'),'true');
  console.log('Order preferences persisted across new Sup Report iframe');
@@ -259,7 +269,7 @@ try{
  await page.waitForFunction(()=>!$('repOverlay').classList.contains('show'));
  assert.equal(await page.evaluate(()=>localStorage.getItem('PT_REPORT_HISTORY_V1')),beforeSup);
  assert.ok(await page.evaluate(()=>localStorage.getItem('PT_REPORT_HISTORY_V1:sup@40')));
- await page.evaluate(()=>{CURRENT_SHEET='TEAM-A';openReport(A);});
+ await page.evaluate(()=>{CURRENT_SHEET='TEAM-A';A=window.employeeA;localPlaces=[A,B];remotePlaces=[A,B];openReport(A);});
  await page.waitForFunction(()=>REPORT_PREFILL_ACKED&&!$('repRefresh').disabled);
  assert.equal((await f.locator('#preview').textContent()).split('\n')[1],'TEAM-A');
  await page.evaluate(()=>{

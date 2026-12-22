@@ -180,6 +180,7 @@
    const scopes=new Set();
    for(const r of records){
     const target=r.target.nodeType===1?r.target:r.target.parentElement;
+    if(target&&target.closest('.leaflet-tile-pane,.leaflet-marker-pane,.leaflet-shadow-pane,.leaflet-overlay-pane'))continue;
     if(target&&target.matches(selectors))scopes.add(target);
     if(r.addedNodes.length>4 && target)scopes.add(target);else for(const node of r.addedNodes)if(node.nodeType===1&&node.tagName.toLowerCase()!=='svg')scopes.add(node);
    }
