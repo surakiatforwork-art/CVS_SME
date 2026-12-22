@@ -4633,10 +4633,15 @@
       placesLayer.getLayers().length===ids.length &&
       ids.every(function(id){var mk=markerById.get(id);return mk && mk._cvsRenderModel && placesLayer.hasLayer(mk) && typeof mk.setIcon==="function" && typeof mk.setPopupContent==="function" && typeof mk.isPopupOpen==="function";});
     try{
-    if(reuse){
-      // Preserve existing popup-close behavior, without closing unrelated popups.
-      markerById.forEach(function(mk){if(mk.isPopupOpen())mk.closePopup();});
-    }else{
+    // Background sync must leave the user's current store popup alone.
+    var openId = null;
+    if(!reuse){
+      if(previous && previous.map===map && previous.layer===placesLayer &&
+         previous.sheet===String(CURRENT_SHEET||'')){
+        markerById.forEach(function(mk,id){
+          if(mk.isPopupOpen && mk.isPopupOpen()) openId=id;
+        });
+      }
       placesLayer.clearLayers();
       markerById.clear();
     }
@@ -4721,10 +4726,13 @@
     }catch(err){
       renderMap._previous=null;
       if(!reuse)throw err;
-      // Partial incremental update: restore the complete original render path.
+      renderMap._previous=previous; // Keep sheet identity for the full rebuild.
       return renderMap(true);
     }
     renderMap._previous={mode:MAP_MARKER_RENDERER.mode,viewport:MAP_VIEWPORT_MARKERS.enabled,map:map,layer:placesLayer,sheet:String(CURRENT_SHEET||''),ids:ids};
+    if(openId!==null && markerById.has(openId)){
+      markerById.get(openId).openPopup();
+    }
     if(!mapState.userInteracted && !mapState.autoFitted){
       var pts = [];
       if(currentLatLng) pts.push([currentLatLng.lat, currentLatLng.lng]);

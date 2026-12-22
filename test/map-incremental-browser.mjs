@@ -34,7 +34,29 @@ try{
   PLACES=Array.from({length:191},(_,i)=>row(i+1));renderMapLegacy();
   const initial=models();renderMap();eq(initial,models());
   let refs=Array.from(markerById.values());renderMap();ok(refs.every((m,i)=>m===Array.from(markerById.values())[i]),'identical reuse');
-  const first=markerById.get('1');first.openPopup();ok(first.isPopupOpen(),'popup open');renderMap();ok(!first.isPopupOpen(),'legacy close behavior');
+  const first=markerById.get('1');first.openPopup();ok(first.isPopupOpen(),'popup open');
+  for(let i=0;i<3;i++){renderMap();ok(first.isPopupOpen(),'same pin after repeated refresh');}
+  const second=markerById.get('2');
+  second.openPopup();
+  PLACES[0].visited=true;
+  renderMap();
+  ok(second.isPopupOpen()&&!first.isPopupOpen(),'other pin during save');
+  PLACES[1].visited=true;
+  PLACES[1].name='Updated store';
+  renderMap();
+  ok(second.isPopupOpen()&&second.getPopup().getContent().includes('Updated store'),'live popup update');
+  PLACES.reverse();renderMap();
+  ok(markerById.get('2').isPopupOpen(),'same store after reorder');
+  map.closePopup();renderMap();
+  ok(!markerById.get('2').isPopupOpen(),'manual close sticks');
+  markerById.get('2').openPopup();
+  PLACES=PLACES.filter(p=>p.id!=='2');renderMap();
+  ok(!document.querySelector('.leaflet-popup'),'filtered store closes');
+  PLACES=Array.from({length:191},(_,i)=>row(i+1));renderMap();
+  markerById.get('1').openPopup();CURRENT_SHEET='OTHER';renderMap();
+  ok(!markerById.get('1').isPopupOpen(),'no cross sheet popup');
+  CURRENT_SHEET='TEST-A';renderMap();
+
   const compareMutation=mutate=>{
    mutate();renderMap();const a=models();renderMapLegacy();eq(a,models());renderMap();
   };
@@ -63,7 +85,7 @@ try{
   ok(markerById.get('1')!==previous,'explicit full path');
   MAP_VIEWPORT_MARKERS.enabled=true;renderMap();MAP_VIEWPORT_MARKERS.enabled=false;renderMap();
   ok(markerById.size===PLACES.length,'viewport transition');
-  return {parity:'PASS',cases:'identical, popup close, visit, warning, color, reset, position, title, nav, account, reorder, filter, sheet switch, removed marker, empty/reload'};
+  return {parity:'PASS',cases:'identical, popup persistence and dismissal, visit, warning, color, reset, position, title, nav, account, reorder, filter, sheet switch, removed marker, empty/reload'};
  });
  console.log(JSON.stringify(test));
 }finally{await browser.close();}
