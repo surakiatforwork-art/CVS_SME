@@ -13,18 +13,18 @@ const overlay=section('<div id="repOverlay"','<div id="historyOverlay"');
 const ghostBridge=section('  window.PTGhostPushEnabled =','  function attachCopyHistoryHookOnce(){');
 const logic=section('  function reportRequestCurrent_','  function openReportHistory()');
 const realHelpers=section('  function reportNotedDefaults_','  function reportRequestCurrent_');
-const fixture=`<!doctype html><meta charset="utf-8">${overlay}<script src="/Tools/cvs-ghost-push.js"></script><script>
+const fixture=`<!doctype html><meta charset="utf-8"><style>#repFrame{width:100%;height:76vh;border:0}body{margin:0} .rep-frame-loader{display:none}</style>${overlay}<script src="/Tools/cvs-ghost-push.js"></script><script>
 var $=id=>document.getElementById(id);
 var CURRENT_SHEET='TEAM-A', REPORT_OPEN_REQUEST_ID=0, REPORT_SESSION=null, REPORT_CTX=null, REPORT_PREFILL_ACKED=false;
 var REPORT_FRAME_READY=false, REPORT_TRIMMED=false, REPORT_EMBED_PATCHED=false, REPORT_COPY_HOOKED=false;
 var CONFIG={REPORT_PATH:'Tools/Report.html'};
 var config={ok:true,version:1,items:[
-{kind:'sku',id:'sku1',active:true,sort:1,data:{label:'SKU 1',pk:3}},
-{kind:'sku',id:'sku2',active:true,sort:2,data:{label:'SKU 2',pk:3}},
+{kind:'sku',id:'sku1',active:true,sort:2,data:{label:'SKU 1',pk:3,formSort:1,category:'Group B'}},
+{kind:'sku',id:'sku2',active:true,sort:1,data:{label:'SKU 2',pk:3,formSort:2,category:'Group A'}},
 {kind:'summary',id:'summary1',active:true,sort:1,data:{label:'Summary 1'}},
 {kind:'promotion',id:'promo1',active:true,sort:1,data:{label:'Promo 1'}},
 {kind:'promotion',id:'promo2',active:true,sort:2,data:{label:'Promo 2'}}]};
-var A={id:'A',name:'A',account:'7-ELEVEN',number:'1',account_name:'A',noted:JSON.stringify({note:'saved A',issue:'saved issue',skuChecks:{sku1:true},orderQuantities:{sku1:6},summarySelections:{summary1:true},promotionMediaSelections:{promo1:true},reportDateISO:'2001-01-01'})};
+var A={id:'A',name:'A',account:'7-ELEVEN',number:'1',account_name:'A',noted:JSON.stringify({note:'saved A',issue:'saved issue',skuChecks:{sku1:true},orderQuantities:{sku1:6,sku2:9},summarySelections:{summary1:true},promotionMediaSelections:{promo1:true},reportDateISO:'2001-01-01'})};
 var B={id:'B',name:'B',account:'7-ELEVEN',number:'2',account_name:'B',noted:JSON.stringify({note:'saved B',skuChecks:{sku2:true}})};
 A.lat=13.8;A.lng=100.4;B.lat=13.9;B.lng=100.5;
 var SETTINGS={ghostPushReport:false,saveAndVisit:false},ghostCommits=[],ghostNavigations=[],ghostClipboard=[],ghostCommitOK=true;
@@ -84,6 +84,33 @@ try{
  await check('[data-summary-id="summary1"]',true);
  await check('[data-promotion-media-id="promo1"]',true);
  assert.notEqual(await value('reportDate'),'2001-01-01'); cases++;
+ // Independent ordering in actual embedded Report.html: move rows without touching values.
+ const rows=()=>f.locator('.skuRow:not([hidden])').evaluateAll(nodes=>nodes.map(n=>n.dataset.skuId));
+ const previewText=()=>f.locator('#preview').textContent();
+ assert.equal(await f.locator('#skuFormOrder').isVisible(),true);
+ assert.equal(await f.locator('#reportCopyOrder').isVisible(),true);
+ const grouped=await previewText();
+ assert.ok(grouped.indexOf('Group A')<grouped.indexOf('Group B'));
+ assert.deepEqual(await rows(),['sku1','sku2']);
+ await page.evaluate(()=>{getReportWin().testSkuNode=getReportDoc().querySelector('[data-sku-id="sku1"]');});
+ await f.locator('#skuFormOrderGrouped').evaluate(el=>el.scrollIntoView({block:'center'}));await f.locator('#skuFormOrderGrouped').click();
+ assert.deepEqual(await rows(),['sku2','sku1']);
+ assert.equal(await previewText(),grouped);
+ assert.ok(await page.evaluate(()=>getReportWin().testSkuNode===getReportDoc().querySelector('[data-sku-id="sku1"]')));
+ await check(sku1+' [data-role="check"]',true);
+ assert.equal(await f.locator(sku1).getAttribute('data-order-quantity'),'6');
+ await f.locator('#reportCopyOrderSlip').evaluate(el=>el.scrollIntoView({block:'center'}));await f.locator('#reportCopyOrderSlip').click();
+ const flat=await previewText();
+ assert.ok(flat.indexOf('SKU 1 :')<flat.indexOf('SKU 2 :')&&!flat.includes('Group A'));
+ assert.deepEqual(await rows(),['sku2','sku1']);
+ await f.locator('#skuFormOrderSlip').evaluate(el=>el.scrollIntoView({block:'center'}));await f.locator('#skuFormOrderSlip').click();
+ assert.deepEqual(await rows(),['sku1','sku2']);assert.equal(await previewText(),flat);
+ assert.equal(await value('note'),'saved A');
+ assert.equal(await page.evaluate(()=>localStorage.getItem('PT_REPORT_7ELEVEN_FORM_ORDER_V1')),'slip');
+ assert.equal(await page.evaluate(()=>localStorage.getItem('PT_REPORT_DIRECT_7ELEVEN_COPY_ORDER_V1')),'slip');
+ await f.locator('#skuFormOrderGrouped').evaluate(el=>el.scrollIntoView({block:'center'}));await f.locator('#skuFormOrderGrouped').click();
+ cases++;
+ console.log('Independent Report Popup order PASS: row identity, checks, quantity, preview, draft and preferences');
  await f.locator('#reportDate').fill('2026-11-30');
  await f.locator('#note').fill('unsaved draft');
  await f.locator(sku1+' [data-role="check"]').uncheck();
@@ -224,6 +251,10 @@ try{
  });
  await page.waitForFunction(()=>REPORT_PREFILL_ACKED&&!$('repRefresh').disabled);
  assert.equal((await f.locator('#preview').textContent()).split('\n')[1],'Sup : นัท');
+ assert.equal(await f.locator('#skuFormOrderGrouped').getAttribute('aria-pressed'),'true');
+ assert.equal(await f.locator('#reportCopyOrderSlip').getAttribute('aria-pressed'),'true');
+ console.log('Order preferences persisted across new Sup Report iframe');
+
  await f.locator('#btnSave').click();
  await page.waitForFunction(()=>!$('repOverlay').classList.contains('show'));
  assert.equal(await page.evaluate(()=>localStorage.getItem('PT_REPORT_HISTORY_V1')),beforeSup);
@@ -231,6 +262,14 @@ try{
  await page.evaluate(()=>{CURRENT_SHEET='TEAM-A';openReport(A);});
  await page.waitForFunction(()=>REPORT_PREFILL_ACKED&&!$('repRefresh').disabled);
  assert.equal((await f.locator('#preview').textContent()).split('\n')[1],'TEAM-A');
+ await page.evaluate(()=>{
+   closeReport();
+   A={...A,account:'CJ MORE'};localPlaces=[A,B];remotePlaces=[A,B];openReport(A);
+ });
+ await page.waitForFunction(()=>REPORT_PREFILL_ACKED&&!$('repRefresh').disabled);
+ assert.equal(await f.locator('#skuFormOrder').isVisible(),false);
+ assert.equal(await f.locator('#reportCopyOrder').isVisible(),false);
+ cases++;
  console.log('Sup report label and history isolation PASS');
  console.log('Auto-close PASS: Copy, LINE, SAVE and failure paths');
  console.log('Ghost Push popup PASS: toggle, exact text, visit setting, long text fallback, clipboard denial, missing coordinates, save failure');

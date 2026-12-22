@@ -235,7 +235,7 @@
       font-size:13px;
       color:#064e3b;
     }
-    /* Direct Report only; never reserve space in the embedded popup. */
+    /* Independent form and report text order controls. */
     .reportCopyOrder[hidden]{ display:none !important; }
     .reportCopyOrder{
       display:grid;
@@ -244,6 +244,7 @@
       border-bottom:1px solid var(--line);
       background:var(--card);
     }
+    .skuGroupHeading{font-size:12px;font-weight:750;color:var(--muted);padding:10px 4px 3px;overflow-wrap:anywhere;}
     .reportCopyOrderLabel{ color:var(--muted); font-size:12px; font-weight:650; }
     .reportCopyOrderButtons{
       display:grid;
@@ -815,6 +816,13 @@
               <span class="badge ok" id="denCountMini">DEN 0 รายการ</span>
             </div>
           </div>
+          <div class="reportCopyOrder" id="skuFormOrder" hidden>
+            <div class="reportCopyOrderLabel" id="skuFormOrderLabel">การจัดเรียงช่องเช็กสินค้า</div>
+            <div class="reportCopyOrderButtons" role="group" aria-labelledby="skuFormOrderLabel">
+              <button type="button" id="skuFormOrderSlip" aria-pressed="true">ตาม AppSheet</button>
+              <button type="button" id="skuFormOrderGrouped" aria-pressed="false">ตามกลุ่มสินค้า</button>
+            </div>
+          </div>
           <div id="skuListAll" class="skuList"></div>
         </section>
       </div>
@@ -853,7 +861,7 @@
         <div class="reportCopyOrder" id="reportCopyOrder" hidden>
           <div class="reportCopyOrderLabel" id="reportCopyOrderLabel">รูปแบบการจัดเรียงรายงาน</div>
           <div class="reportCopyOrderButtons" role="group" aria-labelledby="reportCopyOrderLabel">
-            <button type="button" id="reportCopyOrderSlip" aria-pressed="false">ตามใบฝากสั่ง</button>
+            <button type="button" id="reportCopyOrderSlip" aria-pressed="false">ตาม AppSheet</button>
             <button type="button" id="reportCopyOrderGrouped" aria-pressed="true">ตามกลุ่มสินค้า</button>
           </div>
         </div>
@@ -976,11 +984,14 @@
   const HISTORY_MODE = QUERY.get("history") === "1" || location.hash === "#history";
   const DIRECT_REPORT_COPY_ORDER = !EMBED && !HISTORY_MODE && window.self === window.top;
   const STORE_DIRECT_COPY_ORDER = "PT_REPORT_DIRECT_7ELEVEN_COPY_ORDER_V1";
-  // Standalone preference only. Embedded reports always use their existing layout.
+  const STORE_SKU_FORM_ORDER = "PT_REPORT_7ELEVEN_FORM_ORDER_V1";
+  // Keep the existing output-order preference; checkbox order is independent.
   let directCopyOrder = "grouped";
-  if (DIRECT_REPORT_COPY_ORDER){
+  let skuFormOrder = "slip";
+  if (!HISTORY_MODE){
     try {
       if (localStorage.getItem(STORE_DIRECT_COPY_ORDER) === "slip") directCopyOrder = "slip";
+      if (localStorage.getItem(STORE_SKU_FORM_ORDER) === "grouped") skuFormOrder = "grouped";
     } catch (_) {}
   }
 
@@ -1177,7 +1188,7 @@
   };
 
   let SKU_ITEM_MAP = new Map(SKU_ITEMS.map((item) => [item.id, item]));
-  // The check form retains the master-list order. 7-ELEVEN uses this separate order only in copied reports.
+  // Master and grouped layouts remain separate; either view can select its own order.
   let REPORT_COPY_LAYOUTS = {
     "7-ELEVEN": [
       {
@@ -2054,7 +2065,7 @@
   function renderSkuLists(){
     skuListAll.innerHTML = "";
 
-    // Preserve ReportAdmin/formSort order for every account; PK never reorders.
+    // Create the rows in master order; switching view moves existing DOM nodes.
     for (const item of SKU_ITEMS){
       skuListAll.appendChild(createSkuRow(item));
     }
@@ -2073,11 +2084,56 @@
     return SKU_ITEMS.filter((item) => isSkuAvailableForAccount(item));
   }
 
+  function reorderSkuRows_(){
+    const grouped = canChooseReportCopyOrder() && skuFormOrder === "grouped";
+    const existing = new Map(getSkuRows().map(row => [row.dataset.skuId, row]));
+    const headings = new Map(Array.from(skuListAll.querySelectorAll(".skuGroupHeading"),
+      node => [node.dataset.group, node]));
+    const wanted = [];
+    const used = new Set();
+    function addRow(item){
+      const row = existing.get(item.id);
+      if (row && !used.has(item.id)){ wanted.push(row); used.add(item.id); }
+    }
+    if (grouped){
+      for (const [i,section] of (getGroupedSkuSections_() || [{heading:"รายการสินค้า",items:getActiveSkuItems()}]).entries()){
+        const key = String(i);
+        const node = headings.get(key) || document.createElement("div");
+        node.className = "skuGroupHeading";
+        node.dataset.group = key;
+        if (node.textContent !== section.heading) node.textContent = section.heading;
+        wanted.push(node);
+        section.items.forEach(addRow);
+      }
+    }
+    SKU_ITEMS.forEach(addRow); // Includes hidden rows, without losing any controls.
+    const keep = new Set(wanted);
+    for (const child of Array.from(skuListAll.children)) if (!keep.has(child)) child.remove();
+    let cursor = skuListAll.firstElementChild;
+    for (const node of wanted){
+      if (node !== cursor) skuListAll.insertBefore(node, cursor);
+      cursor = node.nextElementSibling;
+    }
+  }
+
+  function updateSkuFormOrderUI(){
+    $("skuFormOrder").hidden = !canChooseReportCopyOrder();
+    $("skuFormOrderSlip").setAttribute("aria-pressed", String(skuFormOrder === "slip"));
+    $("skuFormOrderGrouped").setAttribute("aria-pressed", String(skuFormOrder === "grouped"));
+  }
+
+  function chooseSkuFormOrder(mode){
+    if (!canChooseReportCopyOrder() || !["slip", "grouped"].includes(mode)) return;
+    skuFormOrder = mode;
+    try { localStorage.setItem(STORE_SKU_FORM_ORDER, mode); } catch (_) {}
+    updateSkuVisibility();
+  }
+
   function updateSkuVisibility(){
     const supportsOrders = safeText(account.value).trim().toUpperCase() === "7-ELEVEN";
     skuBoard.classList.toggle("skuCompact", supportsOrders);
     const heading = skuBoard.querySelector(".skuSectionHead strong");
-    if (heading) heading.textContent = "รายการสินค้า (ตามลิสต์หลัก)";
+    if (heading) heading.textContent = supportsOrders && skuFormOrder === "grouped" ? "รายการสินค้า (ตามกลุ่ม)" : "รายการสินค้า (ตามลิสต์หลัก)";
     for (const item of SKU_ITEMS){
       const row = getSkuRow(item.id);
       if (!row) continue;
@@ -2085,10 +2141,15 @@
       const orderStep = row.querySelector('[data-role="order-step"]');
       if (orderStep) orderStep.hidden = !supportsOrders;
     }
+    updateSkuFormOrderUI();
+    reorderSkuRows_();
   }
 
   function getSkuRows(){
-    return Array.from(skuBoard.querySelectorAll(".skuRow"));
+    // Keep serialized checks/quantities and fallback order-report output in
+    // master catalog order, irrespective of the order shown to the user.
+    const byId = new Map(Array.from(skuBoard.querySelectorAll(".skuRow"), row => [row.dataset.skuId,row]));
+    return SKU_ITEMS.map(item => byId.get(item.id)).filter(Boolean);
   }
 
   function getSkuRow(id){
@@ -2330,7 +2391,7 @@
   }
 
   function canChooseReportCopyOrder(){
-    return DIRECT_REPORT_COPY_ORDER && safeText(account.value).trim().toUpperCase() === "7-ELEVEN";
+    return !HISTORY_MODE && (DIRECT_REPORT_COPY_ORDER || EMBED) && safeText(account.value).trim().toUpperCase() === "7-ELEVEN";
   }
 
   function updateReportCopyOrderUI(){
@@ -2348,9 +2409,13 @@
   }
 
   function getReportCopySections(){
-    const accountKey = safeText(account.value).trim().toUpperCase();
-    // The flat fallback already follows the master form/ReportAdmin formSort order.
+    // Preview/copy uses its own preference, never the visible checkbox order.
     if (canChooseReportCopyOrder() && directCopyOrder === "slip") return null;
+    return getGroupedSkuSections_();
+  }
+
+  function getGroupedSkuSections_(){
+    const accountKey = safeText(account.value).trim().toUpperCase();
     const layout = REPORT_COPY_LAYOUTS[accountKey];
     if (!layout) return null;
 
@@ -2360,10 +2425,11 @@
     const sections = [];
 
     for (const section of layout){
-      const items = section.ids
-        .map((id) => activeById.get(id))
-        .filter(Boolean);
-      for (const item of items) usedIds.add(item.id);
+      const items = [];
+      for (const id of section.ids){
+        const item = activeById.get(id);
+        if (item && !usedIds.has(id)){ items.push(item); usedIds.add(id); }
+      }
       if (items.length) sections.push({ heading: section.heading, items });
     }
 
@@ -3492,6 +3558,8 @@
     saveFormState();
     updatePreview();
   });
+  $("skuFormOrderSlip").addEventListener("click", () => chooseSkuFormOrder("slip"));
+  $("skuFormOrderGrouped").addEventListener("click", () => chooseSkuFormOrder("grouped"));
   reportCopyOrderSlip.addEventListener("click", () => chooseReportCopyOrder("slip"));
   reportCopyOrderGrouped.addEventListener("click", () => chooseReportCopyOrder("grouped"));
   bindSaveOnInput(account);

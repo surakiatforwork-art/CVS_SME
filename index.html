@@ -238,9 +238,7 @@
       justify-content:space-between;
       min-width:0;
     }
-    #supLogout[hidden],#supZones[hidden]{display:none!important}
-    #supZones{display:grid;grid-template-columns:repeat(2,1fr);gap:4px;max-height:132px;overflow:auto;padding:4px}
-    #supZones label{display:flex;align-items:center;gap:4px;min-height:36px;font-size:13px}
+    #supLogout[hidden],#supDistrictPanel[hidden],#sortList[hidden]{display:none!important}
     #sheetBtn span,
     #sortBtn span,
     #routeBtn span{
@@ -1608,9 +1606,18 @@
     </div>
 
     <div class="sortpick" id="sortPicker">
-      <button id="sortBtn" class="sheetbtn" type="button">↕️ <span id="sortLabel">ค่าเดิม</span> ▾</button>
+      <button id="sortBtn" class="sheetbtn" type="button" aria-expanded="false" aria-controls="sortDrop">↕️ <span id="sortLabel">ค่าเดิม</span> ▾</button>
       <div id="sortDrop" class="sheetdrop" aria-hidden="true">
         <div id="sortList" class="sheetlist"></div>
+        <div id="supDistrictPanel" hidden role="group" aria-labelledby="supDistrictTitle">
+          <div class="route-drop-heading"><strong id="supDistrictTitle">กรองเขต</strong><span id="supDistrictCount" aria-live="polite"></span></div>
+          <label class="route-option route-all"><input id="supDistrictAll" type="checkbox"><span>ทุกเขต</span></label>
+          <div id="supZones" class="sheetlist"></div>
+          <div class="route-drop-actions">
+            <button id="supDistrictClear" type="button">ล้างตัวกรอง</button>
+            <button id="supDistrictApply" type="button">ใช้ตัวกรอง</button>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -1618,7 +1625,6 @@
       <button id="routeBtn" class="sheetbtn" type="button" aria-expanded="false" aria-controls="routeDrop">🛣️ <span id="routeLabel">ทุก Route</span> ▾</button>
       <div id="routeDrop" class="sheetdrop" aria-hidden="true" role="group" aria-labelledby="routeDropTitle">
         <div class="route-drop-heading"><strong id="routeDropTitle">กรอง Route</strong><span id="routeDraftCount" aria-live="polite"></span></div>
-        <div id="supZones" hidden></div>
         <label class="route-option route-all"><input id="routeAll" type="checkbox"><span>ทุก Route</span></label>
         <div id="routeList" class="sheetlist"></div>
         <div class="route-drop-actions">
@@ -2641,6 +2647,7 @@
       markerById.clear();
       $('routeFilter').innerHTML='<option value="">ทุก Route</option>';
       closeRouteDrop_();
+      closeSortDrop_();
       ROUTE_FILTER_SHEET='';
       renderRouteList_();
       showLoading();
@@ -2657,6 +2664,8 @@
     }
     CURRENT_SHEET = nextSheet;
     $('supLogout').hidden=!isSupSheet_(nextSheet);
+    renderSortList_();
+    renderRouteList_();
     if(persist){
       try{ localStorage.setItem(SELECTED_SHEET_KEY, CURRENT_SHEET); }catch(e){}
     }
@@ -2710,11 +2719,15 @@
   function openSortDrop_(){
     if(sheetDropIsOpen_()) closeSheetDrop_();
     closeRouteDrop_();
+    if(/^sup@/.test(CURRENT_SHEET))openSupDistrictDraft_();
     $('sortDrop').classList.add('show');
+    $('sortBtn').setAttribute('aria-expanded','true');
     $('sortDrop').setAttribute('aria-hidden','false');
   }
   function closeSortDrop_(){
     if(!$('sortDrop')) return;
+    SUP_DISTRICT_DRAFT=null;
+    $('sortBtn').setAttribute('aria-expanded','false');
     $('sortDrop').classList.remove('show');
     $('sortDrop').setAttribute('aria-hidden','true');
   }
@@ -2729,6 +2742,63 @@
     if(v === 'old_new') return 'เก่ากว่า-ล่าสุด';
     return 'ค่าเดิม';
   }
+
+  var SUP_DISTRICT_DRAFT=null;
+  function districtValues_(){
+    return Array.from(new Set(PLACES.map(p=>String(p.district||'').trim()).filter(Boolean)))
+      .sort((a,b)=>a.localeCompare(b,'th',{numeric:true}));
+  }
+  function updateSupDistrictLabel_(){
+    var sup=/^sup@/.test(CURRENT_SHEET);
+    $('sortList').hidden=sup;
+    $('supDistrictPanel').hidden=!sup;
+    $('sortDrop').classList.toggle('district-drop',sup);
+    $('sortBtn').firstChild.nodeValue=sup?'🗺️ ':'↕️ ';
+    if(sup){
+      $('sortLabel').textContent=supDistricts.length===0?'ทุกเขต':supDistricts.length===1?supDistricts[0]:supDistricts.length+' เขต';
+      $('sortBtn').title=supDistricts.join(', ')||'กรองเขต';
+    }else{
+      $('sortLabel').textContent=sortLabelFor_($('sortMode').value);
+      $('sortBtn').title='เรียงลำดับ';
+    }
+  }
+  function updateSupDistrictDraft_(){
+    var draft=SUP_DISTRICT_DRAFT||[];
+    var selected=new Set(draft);
+    $('supDistrictAll').checked=draft.length===0;
+    $('supZones').querySelectorAll('input').forEach(input=>input.checked=selected.has(input.value));
+    $('supDistrictCount').textContent=draft.length?'เลือกแล้ว '+draft.length+' เขต':'ทุกเขต';
+    $('supDistrictApply').textContent='ใช้ตัวกรอง'+(draft.length?' ('+draft.length+')':'');
+  }
+  function openSupDistrictDraft_(){
+    SUP_DISTRICT_DRAFT=supDistricts.slice();
+    $('supZones').replaceChildren();
+    districtValues_().forEach(zone=>{
+      const label=document.createElement('label'),box=document.createElement('input'),name=document.createElement('span');
+      label.className='route-option';box.type='checkbox';box.value=zone;name.textContent=zone;
+      label.append(box,name);$('supZones').append(label);
+    });
+    updateSupDistrictDraft_();
+  }
+  $('supZones').addEventListener('change',function(e){
+    if(SUP_DISTRICT_DRAFT===null || !e.target.matches('input'))return;
+    var selected=new Set(SUP_DISTRICT_DRAFT);
+    if(e.target.checked)selected.add(e.target.value);else selected.delete(e.target.value);
+    SUP_DISTRICT_DRAFT=districtValues_().filter(zone=>selected.has(zone));
+    updateSupDistrictDraft_();
+  });
+  function clearSupDistrictDraft_(){
+    if(SUP_DISTRICT_DRAFT!==null){SUP_DISTRICT_DRAFT=[];updateSupDistrictDraft_();}
+  }
+  $('supDistrictAll').addEventListener('change',clearSupDistrictDraft_);
+  $('supDistrictClear').addEventListener('click',clearSupDistrictDraft_);
+  $('supDistrictApply').addEventListener('click',function(){
+    if(SUP_DISTRICT_DRAFT===null || !/^sup@/.test(CURRENT_SHEET))return;
+    supDistricts=SUP_DISTRICT_DRAFT.slice();
+    closeSortDrop_();updateSupDistrictLabel_();
+    $('routeFilter').dispatchEvent(new Event('change',{bubbles:true}));
+    $('sortBtn').focus();
+  });
 
   function renderSortList_(){
     var cur = String($('sortMode').value || 'default');
@@ -2749,7 +2819,7 @@
         '</button>';
     }
     $('sortList').innerHTML = html;
-    $('sortLabel').textContent = sortLabelFor_(cur);
+    updateSupDistrictLabel_();
   }
 
   function setSortMode_(v, fire){
@@ -2803,17 +2873,6 @@
   function openRouteDrop_(){
     closeSheetDrop_();
     closeSortDrop_();
-    const zones=$('supZones');
-    if(zones){
-      zones.replaceChildren();
-      zones.hidden=!/^sup@/.test(CURRENT_SHEET);
-      $('routeDropTitle').textContent=zones.hidden?'กรอง Route':'กรองเขตและ Route';
-      if(!zones.hidden) Array.from(new Set(PLACES.map(p=>p.district))).sort().forEach(function(zone){
-        const label=document.createElement('label'),box=document.createElement('input');
-        box.type='checkbox';box.value=zone;box.checked=supDistricts.includes(zone);
-        label.append(box,zone);zones.append(label);
-      });
-    }
     ROUTE_FILTER_DRAFT = selectedRouteValues_();
     renderRouteList_();
     $('routeDrop').classList.add('show');
@@ -2883,7 +2942,7 @@
         return '<label class="route-option"><input type="checkbox" data-route value="' + escapeHtml(route) + '"><span>Route ' + escapeHtml(route) + '</span></label>';
       }).join('');
     }
-    $('routeLabel').textContent = (/^sup@/.test(CURRENT_SHEET)?(supDistricts.length?supDistricts.length+' เขต':'ทุกเขต')+' · ':'') + routeLabelFor_(selectedRouteValues_());
+    $('routeLabel').textContent = routeLabelFor_(selectedRouteValues_());
     $('routeBtn').title = selectedRouteValues_().length ? selectedRouteValues_().map(function(r){return 'Route ' + r;}).join(', ') : routeLabelFor_([]);
     updateRouteDraftUI_();
   }
@@ -2916,18 +2975,13 @@
     if(ROUTE_FILTER_DRAFT !== null){ROUTE_FILTER_DRAFT=[];updateRouteDraftUI_();}
   });
   $('routeClear').addEventListener('click', function(){
-    document.querySelectorAll('#supZones input').forEach(el=>el.checked=false);
     if(ROUTE_FILTER_DRAFT !== null){ROUTE_FILTER_DRAFT=[];updateRouteDraftUI_();}
   });
   $('routeApply').addEventListener('click', function(){
     if(ROUTE_FILTER_DRAFT === null) return;
     var draft=ROUTE_FILTER_DRAFT.slice();
     closeRouteDrop_();
-    if(/^sup@/.test(CURRENT_SHEET)){
-      supDistricts=Array.from(document.querySelectorAll('#supZones input:checked'),el=>el.value);
-      setRouteFilter_(draft,false);
-      $('routeFilter').dispatchEvent(new Event('change',{bubbles:true}));
-    }else setRouteFilter_(draft,true);
+    setRouteFilter_(draft,true);
     $('routeBtn').focus();
   });
   document.addEventListener('click', function(ev){
@@ -3007,7 +3061,7 @@
   }
   function routeSummaryPlaces_(){
     var routes = new Set(selectedRouteValues_());
-    var subset=typeof supDistricts!=='undefined' && supDistricts.length ? PLACES.filter(p=>supDistricts.includes(p.district)):PLACES;
+    var subset=typeof supDistricts!=='undefined' && supDistricts.length ? PLACES.filter(p=>supDistricts.includes(String(p.district||'').trim())):PLACES;
     if(!routes.size) return subset;
     return subset.filter(function(place){
       return routes.has(String((place && place.route) || '').trim());
@@ -3252,7 +3306,7 @@
       setTimeout(function(){
         if(sheetAtCall!==CURRENT_SHEET){resolve(false);return;}
         if(map) try{ map.invalidateSize(); }catch(e){}
-        if(map && hasLatLng_(place) && MAP_VIEWPORT_MARKERS.enabled){
+        if(map && hasLatLng_(place) && (MAP_VIEWPORT_MARKERS.enabled || /^sup@/.test(CURRENT_SHEET))){
           try{
             map.setView([Number(place.lat), Number(place.lng)], Math.max(map.getZoom(), MAP_VIEWPORT_MARKERS.focusZoom), { animate:false });
           }catch(e){}
@@ -3586,7 +3640,7 @@
   function filteredPlaces(includeVisited){
     var q = $('q').value.trim().toLowerCase();
     var arr = PLACES.slice();
-    if(typeof supDistricts!=='undefined' && supDistricts.length)arr=arr.filter(p=>supDistricts.includes(p.district));
+    if(typeof supDistricts!=='undefined' && supDistricts.length)arr=arr.filter(p=>supDistricts.includes(String(p.district||'').trim()));
 
     if(!includeVisited){
       arr = arr.filter(function(p){ return !p.visited; });
@@ -3605,7 +3659,7 @@
       });
     }
 
-    var mode = String($('sortMode').value || 'default');
+    var mode = /^sup@/.test(CURRENT_SHEET) ? 'default' : String($('sortMode').value || 'default');
 
     if(mode === 'nearest' && currentLatLng){
       arr = arr.map(function(p){
@@ -4568,6 +4622,12 @@
   function renderList(){
     gpsListDeferred_ = false;
     renderHeader();
+    // Sup can have thousands of list rows. While on the map, update stats now
+    // and build the hidden list only when the user returns to it.
+    if(/^sup@/.test(CURRENT_SHEET) && $('pageMap').classList.contains('active')){
+      gpsListDeferred_=true;
+      return;
+    }
 
     if(META.total > 0 && META.remaining === 0){
       renderList._previous=null;
@@ -4685,38 +4745,41 @@
 
     var allItems = filteredPlaces(true).filter(hasLatLng_);
     var items = allItems;
-    if(MAP_VIEWPORT_MARKERS.enabled){
+    var viewport=MAP_VIEWPORT_MARKERS.enabled || /^sup@/.test(CURRENT_SHEET);
+    var previous=renderMap._previous;
+    var sameContext=previous && previous.map===map && previous.layer===placesLayer &&
+      previous.sheet===String(CURRENT_SHEET||'');
+    var openId=null;
+    if(sameContext)markerById.forEach(function(mk,id){
+      if(mk.isPopupOpen && mk.isPopupOpen())openId=id;
+    });
+    if(viewport){
       var bounds = map.getBounds();
       if(bounds && bounds.isValid()){
         bounds = bounds.pad(MAP_VIEWPORT_MARKERS.padding);
-        items = items.filter(function(place){ return bounds.contains([Number(place.lat), Number(place.lng)]); });
+        items = items.filter(function(place){ return String(place.id)===openId || bounds.contains([Number(place.lat), Number(place.lng)]); });
       }
     }
-    // Only reuse the same ordered set in the same sheet, map and DOM layer.
+    // In Sup/viewport mode reconcile the visible ID set, retaining overlapping markers.
+    // Employees keep the original ordered-set incremental behavior.
     var ids=items.map(function(p){return String(p.id);});
-    var previous=renderMap._previous;
-    // Optional local escape hatch; a storage failure never blocks rendering.
     var enabled=true;
     try{enabled=localStorage.getItem('PT_CVS_MAP_RENDER_V1')!=='legacy';}catch(e){}
-    var reuse=forceFull!==true && enabled && MAP_MARKER_RENDERER.mode==='dom'  && !MAP_VIEWPORT_MARKERS.enabled &&
-      previous && previous.mode===MAP_MARKER_RENDERER.mode && !previous.viewport && previous.map===map && previous.layer===placesLayer &&
-      previous.sheet===String(CURRENT_SHEET||'') && previous.ids.length===ids.length &&
-      ids.every(function(id,i){return id===previous.ids[i];}) &&
-      new Set(ids).size===ids.length && markerById.size===ids.length &&
-      placesLayer.getLayers().length===ids.length &&
-      ids.every(function(id){var mk=markerById.get(id);return mk && mk._cvsRenderModel && placesLayer.hasLayer(mk) && typeof mk.setIcon==="function" && typeof mk.setPopupContent==="function" && typeof mk.isPopupOpen==="function";});
+    var reuse=forceFull!==true && enabled && MAP_MARKER_RENDERER.mode==='dom' &&
+      sameContext && previous.mode===MAP_MARKER_RENDERER.mode && previous.viewport===viewport &&
+      new Set(ids).size===ids.length && markerById.size===previous.ids.length &&
+      placesLayer.getLayers().length===markerById.size &&
+      (viewport || (previous.ids.length===ids.length && ids.every(function(id,i){return id===previous.ids[i];}))) &&
+      previous.ids.every(function(id){var mk=markerById.get(id);return mk && mk._cvsRenderModel && placesLayer.hasLayer(mk) && typeof mk.setIcon==="function" && typeof mk.setPopupContent==="function" && typeof mk.isPopupOpen==="function";});
     try{
-    // Background sync must leave the user's current store popup alone.
-    var openId = null;
     if(!reuse){
-      if(previous && previous.map===map && previous.layer===placesLayer &&
-         previous.sheet===String(CURRENT_SHEET||'')){
-        markerById.forEach(function(mk,id){
-          if(mk.isPopupOpen && mk.isPopupOpen()) openId=id;
-        });
-      }
       placesLayer.clearLayers();
       markerById.clear();
+    }else if(viewport){
+      var wanted=new Set(ids);
+      markerById.forEach(function(mk,id){
+        if(!wanted.has(id)){placesLayer.removeLayer(mk);markerById.delete(id);}
+      });
     }
     renderMap._previous=null;
     var expiryUI=window.CVSVisitExpiryUI;
@@ -4762,7 +4825,7 @@
       var model={lat:Number(p.lat),lng:Number(p.lng),popup:popup,
         iconKey:visitWarning?'warning:'+String(markerState.color):p.visited?'visited':'unvisited',
         account:p.account};
-      if(reuse){
+      if(reuse && markerById.has(id)){
         var oldMarker=markerById.get(id),old=oldMarker._cvsRenderModel;
         if(old.lat!==model.lat||old.lng!==model.lng)oldMarker.setLatLng([p.lat,p.lng]);
         if(old.iconKey!==model.iconKey){
@@ -4803,8 +4866,8 @@
       renderMap._previous=previous; // Keep sheet identity for the full rebuild.
       return renderMap(true);
     }
-    renderMap._previous={mode:MAP_MARKER_RENDERER.mode,viewport:MAP_VIEWPORT_MARKERS.enabled,map:map,layer:placesLayer,sheet:String(CURRENT_SHEET||''),ids:ids};
-    if(openId!==null && markerById.has(openId)){
+    renderMap._previous={mode:MAP_MARKER_RENDERER.mode,viewport:viewport,map:map,layer:placesLayer,sheet:String(CURRENT_SHEET||''),ids:ids};
+    if(!reuse && openId!==null && markerById.has(openId)){
       markerById.get(openId).openPopup();
     }
     if(!mapState.userInteracted && !mapState.autoFitted){
@@ -4831,9 +4894,12 @@
   }
 
   function scheduleViewportMarkerRender_(){
-    if(!MAP_VIEWPORT_MARKERS.enabled || !map) return;
+    if(!(MAP_VIEWPORT_MARKERS.enabled || /^sup@/.test(CURRENT_SHEET)) || !map) return;
     clearTimeout(viewportMarkerTimer);
-    viewportMarkerTimer = setTimeout(function(){ renderMap(); }, 100);
+    var sheet=String(CURRENT_SHEET||'');
+    viewportMarkerTimer = setTimeout(function(){
+      if(sheet===String(CURRENT_SHEET||'') && $('pageMap').classList.contains('active'))renderMap();
+    }, 100);
   }
 
   function cacheWrite_(payload, sheetName){
@@ -5669,7 +5735,7 @@
 
     $('gpsFabStatus').textContent = realtime ? 'GPS: ติดตามอยู่' : 'GPS: พร้อม';
     if(activeWebRoute) updateActiveWebRoute_(next);
-    if($('sortMode').value === 'nearest' && (!realtime || Date.now() - lastRealtimeRenderAt > 2500)){
+    if(!/^sup@/.test(CURRENT_SHEET) && $('sortMode').value === 'nearest' && (!realtime || Date.now() - lastRealtimeRenderAt > 2500)){
       lastRealtimeRenderAt = Date.now();
       if(realtime && $('pageMap').classList.contains('active')){
         gpsListDeferred_=true;

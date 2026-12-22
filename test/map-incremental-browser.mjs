@@ -85,7 +85,32 @@ try{
   ok(markerById.get('1')!==previous,'explicit full path');
   MAP_VIEWPORT_MARKERS.enabled=true;renderMap();MAP_VIEWPORT_MARKERS.enabled=false;renderMap();
   ok(markerById.size===PLACES.length,'viewport transition');
-  return {parity:'PASS',cases:'identical, popup persistence and dismissal, visit, warning, color, reset, position, title, nav, account, reorder, filter, sheet switch, removed marker, empty/reload'};
+  // 2,064 synthetic stores in a geographic grid; no real data or tile requests.
+  PLACES=Array.from({length:2064},(_,i)=>({...row(i+1),lat:13.4+Math.floor(i/48)*.014,lng:100.1+(i%48)*.014}));
+  map.setView([13.7,100.4],14);
+  CURRENT_SHEET='TEST-BENCH';let t=performance.now();renderMap(true);
+  const legacyMs=+(performance.now()-t).toFixed(1),legacyCount=markerById.size;
+  CURRENT_SHEET='sup@40';t=performance.now();renderMap();
+  const firstMs=+(performance.now()-t).toFixed(1),viewportCount=markerById.size;
+  ok(legacyCount===2064&&viewportCount>0&&viewportCount<legacyCount,'Sup viewport subset');
+  const visible=()=>PLACES.filter(p=>map.getBounds().pad(.25).contains([p.lat,p.lng])).map(p=>p.id);
+  eq([...markerById.keys()].sort(),visible().sort());
+  const retained=new Map(markerById);
+  let open=[...markerById.values()][0];open.openPopup();
+  map.panBy([50,0],{animate:false});t=performance.now();renderMap();
+  const panMs=+(performance.now()-t).toFixed(1);
+  const overlap=[...markerById].filter(([id,m])=>retained.has(id));
+  ok(overlap.length>0&&overlap.every(([id,m])=>m===retained.get(id)),'viewport overlap preserves identity');
+  ok(open.isPopupOpen(),'viewport movement preserves open popup');
+  map.closePopup();renderMap();eq([...markerById.keys()].sort(),visible().sort());
+  // Ensure culling never loses the eligible data used by frame/zoom out.
+  map.setView([13.7,100.4],8);renderMap();ok(markerById.size===2064,'zoom out displays all eligible stores');
+  map.setView([13.7,100.4],14);renderMap();ok(markerById.size<2064,'zoom back culls');
+  const marker=markerById.values().next().value;
+  const id=[...markerById.keys()][0];marker.openPopup();
+  PLACES=PLACES.filter(p=>p.id!==id);renderMap();ok(!markerById.has(id)&&!marker.isPopupOpen(),'filter removes opened store');
+  CURRENT_SHEET='sup@41';renderMap();ok(![...markerById.values()].includes(marker),'Sup sheet isolation');
+  return {supBenchmark:{legacyCount,viewportCount,legacyMs,firstMs,panMs,overlap:overlap.length},parity:'PASS',cases:'identical, popup persistence and dismissal, visit, warning, color, reset, position, title, nav, account, reorder, filter, sheet switch, removed marker, empty/reload'};
  });
  console.log(JSON.stringify(test));
 }finally{await browser.close();}

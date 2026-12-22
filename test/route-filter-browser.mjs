@@ -12,16 +12,16 @@ const section=(a,b)=>{const i=index.indexOf(a),j=index.indexOf(b,i);assert.ok(i>
 const fixture='<!doctype html><html lang="th" data-cvs-view="main"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><script src="/Tools/cvs-appearance.js"></script>'+section('<style>','</style>')+'</style><link rel="stylesheet" href="/Tools/cvs-appearance.css"></head><body>'+section('<header>','</header>')+'</header>'+section('<main>','</main>')+'</main>'+section('<nav class="bottom-tabs"','</nav>')+'</nav><script>'+
  'var $=id=>document.getElementById(id); var CURRENT_SHEET="S1", ROUTE_FILTER_SHEET="", ROUTE_FILTER_SETTINGS_KEY="PT_GBKK_ROUTE_FILTER_V1";'+
  'var PLACES=Array.from({length:12},(_,i)=>({id:String(i+1),name:"Store "+(i+1),route:String(i+1),visited:i%2===0})); PLACES.push({id:"13",name:"Unassigned",route:"",visited:false}); var META={total:13,remaining:7,visited:6}; var currentLatLng=null; var changes=0;'+
- 'function closeSheetDrop_(){} function closeSortDrop_(){}'+
+ 'var supDistricts=[];function closeSheetDrop_(){} function sheetDropIsOpen_(){return false} function updateFixedHeights(){}'+
  section('  function escapeHtml(s){','  function getTodayYMD(){')+
- section('  var ROUTE_FILTER_DRAFT = null;','  function cacheKey_(')+
+ section('  function openSortDrop_(){','  function cacheKey_(')+
  section('  function selectedRouteValues_(){','  var map = null;')+
  section('  function filteredPlaces(includeVisited){','  function renderHeader(){')+
  'if(!localStorage.getItem(ROUTE_FILTER_SETTINGS_KEY))localStorage.setItem(ROUTE_FILTER_SETTINGS_KEY,JSON.stringify({S1:"3",S2:["2","4"]})); renderRouteFilter_(); renderTopStats(); $('+"'routeFilter'"+').addEventListener("change",()=>{changes++;renderTopStats();});'+
  'window.layout=()=>{document.body.classList.add("map-open"); document.getElementById("pageMap").classList.add("active"); document.getElementById("pageList").classList.remove("active"); document.documentElement.style.setProperty("--hdrH",document.querySelector("header").offsetHeight+"px");document.documentElement.style.setProperty("--tabsH",document.querySelector(".bottom-tabs").offsetHeight+"px");};layout();'+
  'window.state=()=>({applied:selectedRouteValues_(),draft:ROUTE_FILTER_DRAFT,changes,all:routeSummaryPlaces_().map(p=>p.id),list:filteredPlaces(false).map(p=>p.id),map:filteredPlaces(true).map(p=>p.id),saved:JSON.parse(localStorage.getItem(ROUTE_FILTER_SETTINGS_KEY))});'+
- 'window.switchSheet=s=>{closeRouteDrop_();CURRENT_SHEET=s;ROUTE_FILTER_SHEET="";renderRouteFilter_();};'+
- 'window.addEventListener("keydown",e=>{if(e.key==="Escape"&&routeDropIsOpen_())closeRouteDrop_();});'+
+ 'window.switchSheet=s=>{closeRouteDrop_();closeSortDrop_();supDistricts=[];CURRENT_SHEET=s;ROUTE_FILTER_SHEET="";renderSortList_();renderRouteFilter_();};'+
+ 'window.addEventListener("keydown",e=>{if(e.key==="Escape"){if(sortDropIsOpen_())closeSortDrop_();else if(routeDropIsOpen_())closeRouteDrop_();}});'+
  '</script></body></html>';
 const server=createServer((req,res)=>{const path=new URL(req.url,'http://localhost').pathname;
  if(path==='/'){res.setHeader('content-type','text/html; charset=utf-8');res.end(fixture);return;}
@@ -82,20 +82,51 @@ try{
  await open();await clickRoute(11);await page.keyboard.press('Escape');assert.deepEqual((await state()).applied,['12']);
  checks++;
  await page.evaluate(()=>{
-   window.supDistricts=[];
-   PLACES.forEach((p,i)=>p.district=i%2?'CVSE19':'CVSE20');
+   PLACES.forEach((p,i)=>p.district='CVSE'+(19+i%10));
    switchSheet('sup@40');
  });
- await open();
- await page.locator('#supZones input[value="CVSE19"]').check();
- await clickRoute(2);
- await page.locator('#routeApply').click();
- assert.deepEqual((await state()).map,['2']);
- assert.deepEqual((await state()).all,['2']);
- await open();
- await page.locator('#routeClear').click();
- await page.locator('#routeApply').click();
+ const openDistrict=()=>page.locator('#sortBtn').click();
+ const district=n=>page.locator('#supZones input[value="CVSE'+n+'"]');
+ assert.equal(await page.locator('#sortLabel').textContent(),'ทุกเขต');
+ assert.equal(await page.locator('#routeLabel').textContent(),'ทุก Route');
+ await openDistrict();await district(20).check();await district(22).check();
+ assert.equal((await state()).map.length,13,'draft must not filter');
+ await page.locator('#supDistrictApply').click();
+ assert.deepEqual((await state()).map,['2','4','12']);
+ assert.equal(await page.locator('#sortLabel').textContent(),'2 เขต');
+ await open(); assert.equal(await page.locator('#supZones').isVisible(),false);
+ await clickRoute(2);await page.locator('#routeApply').click();
+ assert.deepEqual((await state()).map,['2']);assert.deepEqual((await state()).all,['2']);
+ await open();await page.locator('#routeClear').click();await page.locator('#routeApply').click();
+ assert.deepEqual((await state()).map,['2','4','12'],'route clear preserves district');
+ await open();await clickRoute(4);await page.locator('#routeApply').click();
+ await openDistrict();await page.locator('#supDistrictClear').click();await page.keyboard.press('Escape');
+ assert.equal(await page.locator('#sortLabel').textContent(),'2 เขต','escape discards draft');
+ await openDistrict();await page.locator('#supDistrictClear').click();await page.locator('#supDistrictApply').click();
+ assert.deepEqual((await state()).map,['4'],'district clear preserves route');
+ await open();await page.locator('#routeClear').click();await page.locator('#routeApply').click();
  assert.equal((await state()).map.length,13);
+ checks++;
+ for(const style of ['native','glass','classic'])for(const mode of ['light','dark']){
+   await page.evaluate(([s,m])=>{document.documentElement.setAttribute('data-cvs-style',s);CVSAppearance.setMode(m);},[style,mode]);
+   for(const [width,height] of [[320,568],[360,800],[390,844],[430,932],[720,960],[1280,800]]){
+     await page.setViewportSize({width,height});await page.evaluate(()=>layout());
+     const before=await page.locator('header').boundingBox();
+     await openDistrict();
+     const g=await page.evaluate(()=>({drop:$('sortDrop').getBoundingClientRect().toJSON(),grid:$('supZones').getBoundingClientRect().toJSON(),apply:$('supDistrictApply').getBoundingClientRect().toJSON(),tabs:document.querySelector('.bottom-tabs').getBoundingClientRect().top,cols:getComputedStyle($('supZones')).gridTemplateColumns}));
+     const after=await page.locator('header').boundingBox();
+     assert.equal(after.height,before.height);
+     assert.ok(g.drop.left>=-1&&g.drop.right<=width+1&&g.apply.bottom<=g.tabs+1&&g.grid.height>0,JSON.stringify({style,mode,width,height,g}));
+     assert.equal(g.cols.split(' ').length,2);
+     await page.locator('#supDistrictApply').click();checks++;
+   }
+ }
+ await page.evaluate(()=>switchSheet('S1'));await page.locator('#sortBtn').click();
+ assert.equal(await page.locator('#sortList').isVisible(),true);
+ assert.equal(await page.locator('#supDistrictPanel').isVisible(),false);
+ await page.locator('#sortList button[data-sort="last_new"]').click();
+ assert.equal(await page.locator('#sortLabel').textContent(),'ล่าสุด-เก่ากว่า');
+ checks++;
  assert.deepEqual(errors,[]);
- console.log('PASS route filter: '+checks+' logic/layout groups (36 viewport/theme/style combinations)');
+ console.log('PASS route filter: '+checks+' logic/layout groups (72 viewport/theme/style combinations)');
 }finally{await browser.close();await new Promise(r=>server.close(r));}

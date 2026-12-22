@@ -63,6 +63,13 @@ try{
   ok(sortCalls===n+2&&!gpsListDeferred_,'visible list GPS immediate');
   $('pageMap').classList.add('active');lastRealtimeRenderAt=0;applyGpsPosition_({coords:{latitude:13.72,longitude:100.5}},false);
   ok(sortCalls===n+3,'manual GPS immediate');
+  // Supervisor's hidden store list must not rebuild on map-mode refresh.
+  CURRENT_SHEET='sup@40';$('pageMap').classList.add('active');$('pageList').classList.remove('active');
+  PLACES=Array.from({length:2064},(_,i)=>mk(i+1));load();
+  const prevCount=$('list').children.length;renderList();
+  ok(gpsListDeferred_&&$('list').children.length===prevCount,'Sup hidden list deferred');
+  setPage('list');await tick();ok(!gpsListDeferred_&&$('list').children.length===2064,'Sup list catches up');
+  CURRENT_SHEET='TEST-A';
   // Full exact policy equivalence against Phase 1; across Bangkok midnight.
   let checks=0;
   const nowCases=['2026-12-09T16:59:59.999Z','2026-12-09T17:00:00Z','2026-12-10T17:00:00Z','2027-01-01T00:00:00Z'];
