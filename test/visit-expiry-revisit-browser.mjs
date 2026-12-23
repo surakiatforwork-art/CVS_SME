@@ -7,7 +7,7 @@ const index=readFileSync(new URL("../index.html",import.meta.url),"utf8").replac
 const ui=readFileSync(new URL("../Tools/visit-expiry-ui.js",import.meta.url),"utf8");
 const section=(a,b)=>{const x=index.indexOf(a),y=index.indexOf(b,x+1);assert.ok(x>=0&&y>x);return index.slice(x,y);};
 const functions=[
- section("  function routeSummaryPlaces_(){","  var map = null;"),
+ section("  function selectedRouteValues_(){","  var map = null;"),
  section("  function filteredPlaces(includeVisited){","  function renderRouteFilter_(){"),
  section("  function applyOptimisticVisited_(placeId){","  function rollbackOptimisticVisited_(placeId){"),
  section("  function handleReportSavedMessage_(payload){","  function renderFromCacheIfAny_"),
@@ -30,5 +30,23 @@ try{
  await page.evaluate(()=>{PLACES[0].visited=false;PLACES[0].lastVisitedDate="2026-12-04";META.visited=2;META.remaining=1;});
  assert.equal(await page.evaluate(()=>handleReportSavedMessage_({id:"A"})),true);
  assert.deepEqual(await page.evaluate(()=>({reports,commits,visited:PLACES[0].visited,remaining:META.remaining})),{reports:1,commits:[{id:"A",sheet:"DB_GBKK4"},{id:"A",sheet:"DB_GBKK4"}],visited:true,remaining:0});
+ const sup=await page.evaluate(async()=>{
+  CURRENT_SHEET='sup@40';
+  const id=encodeURIComponent(JSON.stringify(['stable-fixture','126']));
+  PLACES=[{id,sourceId:'126',name:'Fixture Sup',district:'CVSE20',route:'5',visited:false,employeeVisited:false,employeeLastVisitedDate:'2026-12-01'}];
+  META={total:1,visited:0,remaining:1};commits=[];
+  let prompt='';openModal=opts=>{prompt=opts.body;return Promise.resolve(true)};
+  await confirmAndMarkVisited(PLACES[0]);
+  const manual={...PLACES[0]},manualCommit=commits[0];
+  PLACES[0].visited=false;META.visited=0;META.remaining=1;
+  const saved=handleReportSavedMessage_({id});
+  return {prompt,manual,manualCommit,saved,saveCommit:commits[1],employeeAfterSave:PLACES[0].employeeVisited,employeeDate:PLACES[0].employeeLastVisitedDate};
+ });
+ assert.ok(sup.prompt.includes('[126] Fixture Sup')&&sup.prompt.includes('ไม่เปลี่ยนสถานะพนักงาน'));
+ assert.equal(sup.manual.visited,true);assert.equal(sup.manual.employeeVisited,false);
+ assert.equal(sup.manual.employeeLastVisitedDate,'2026-12-01');
+ assert.equal(sup.manualCommit.sheet,'sup@40');assert.equal(sup.saveCommit.sheet,'sup@40');
+ assert.equal(sup.saved,true);assert.equal(sup.employeeAfterSave,false);assert.equal(sup.employeeDate,'2026-12-01');
+ console.log('Sup normal and SAVE+visit target isolation PASS (mock outbox)');
  console.log("visit-expiry-revisit-browser PASS: real list/filter/stats functions, marker state, normal visit and SAVE+visit gates after actual visited=0 fixture");
 }finally{await browser.close();}

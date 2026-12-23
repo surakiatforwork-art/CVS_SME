@@ -10,7 +10,7 @@ const ui=fs.readFileSync(new URL('Tools/visit-expiry-ui.js',root),'utf8');
 const originalUI=execFileSync('git',['show','before-frontend-phase2-20261208:Tools/visit-expiry-ui.js'],{cwd:root,encoding:'utf8'});
 const appearance=fs.readFileSync(new URL('Tools/cvs-appearance.js',root),'utf8');
 const cut=(s,a,b)=>{const x=s.indexOf(a),y=s.indexOf(b,x);assert.ok(x>=0&&y>x,a);return s.slice(x,y);};
-const list=cut(html,'  var gpsListDeferred_ = false;','  function fitFrameNow(');
+const list=cut(html,'  // Display only: employee and supervisor visit flags/dates are distinct.','  function fitFrameNow(');
 const before=cut(old,'  function renderList(){','  function fitFrameNow(').replace('function renderList(){','function renderListLegacy(){');
 const gps=cut(html,'  function applyGpsPosition_(','  function stopRealtimeGPS_(');
 const setPage=cut(html,'  function setPage(page){','  function syncPageFromHash(');

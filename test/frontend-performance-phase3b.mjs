@@ -272,6 +272,49 @@ try{
  assert.equal(supStress.popupActions,true);assert.equal(supStress.deferred,true);
  assert.ok(supStress.firstNotice.includes('160/2064'));
  console.log('Sup full-page 4x CPU stress PASS '+JSON.stringify(supStress));
+ // Visit labels must use distinct data for employee and Sup in the real UI.
+ await page.evaluate(()=>{
+  PLACES=Array.from({length:4},(_,i)=>({...PLACES[i],id:'status-'+i,sourceId:String(i+1),name:'Test Store '+i,
+    route:'3',district:'CVSE20',employeeVisited:!!(i&1),visited:!!(i&2),
+    employeeLastVisitedDate:'2026-12-20',lastVisitedDate:'2026-12-22'}));
+  META={total:4,visited:2,remaining:2};
+  map.setView([13.7,100.5],15,{animate:false});renderMap();
+ });
+ const verifyCells=async(scope,employee,sup)=>{
+   const cells=scope.locator('.sup-visit-cell');
+   assert.equal(await cells.count(),2);
+   assert.equal(await cells.nth(0).locator('.sup-visit-role').textContent(),'พนักงาน');
+   assert.equal(await cells.nth(1).locator('.sup-visit-role').textContent(),'Sup');
+   assert.equal(await cells.nth(0).locator('.sup-visit-badge').textContent(),employee?'ไปแล้ว':'ยังไม่ไป');
+   assert.equal(await cells.nth(1).locator('.sup-visit-badge').textContent(),sup?'ไปแล้ว':'ยังไม่ไป');
+   assert.equal(await cells.nth(0).locator('.sup-visit-date').textContent(),'ล่าสุด 2026-12-20');
+   assert.equal(await cells.nth(1).locator('.sup-visit-date').textContent(),'ล่าสุด 2026-12-22');
+   assert.equal(await cells.nth(0).locator('.sup-visit-badge').evaluate(e=>e.classList.contains('is-visited')),employee);
+   assert.equal(await cells.nth(1).locator('.sup-visit-badge').evaluate(e=>e.classList.contains('is-visited')),sup);
+   const g=await cells.evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().toJSON()));
+   assert.ok(Math.abs(g[0].width-g[1].width)<=1 && Math.abs(g[0].top-g[1].top)<=1 && g[0].right<=g[1].left);
+   assert.equal(await scope.locator('.sup-store-meta').textContent(),'CVSE20Route 3');
+ };
+ for(const [width,height] of [[320,640],[390,844],[430,932]]){
+   await page.setViewportSize({width,height});
+   for(const mode of ['light','dark']){
+     await page.evaluate(m=>{CVSAppearance.setMode(m);map.invalidateSize();},mode);
+     for(let i=0;i<4;i++){
+       await page.evaluate(i=>markerById.get('status-'+i).openPopup(),i);await settle();
+       const popup=page.locator('.map-popup-body[data-id="status-'+i+'"]').last();
+       await verifyCells(popup,!!(i&1),!!(i&2));
+       assert.equal(await popup.locator('.map-report').count(),1);
+       await page.evaluate(()=>map.closePopup());
+     }
+     await page.evaluate(()=>setPage('list'));await settle();
+     assert.equal(await page.locator('#list .item').count(),2,'original unvisited-list behavior');
+     await verifyCells(page.locator('#list .item[data-id="status-0"]'),false,false);
+     await verifyCells(page.locator('#list .item[data-id="status-1"]'),true,false);
+     await page.evaluate(()=>setPage('map'));await delay(100);
+   }
+ }
+ console.log('Sup visit status UI PASS: all 4 status combinations, separate dates, list, popup, 3 viewports / 2 themes');
+
  assert.deepEqual(errors,[]);
  assert.equal(writes.length,0);
  console.log('Phase3B full-page browser PASS: deferred startup, exact cache writes, stale refresh guard, route/stat reuse, latest response, pending overlays, uncached sheet failure, scoped reset, GPS lifecycle, report iframe race, 25 cycles; zero writes');

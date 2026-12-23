@@ -23,7 +23,7 @@ console.log('Supervisor registry PASS');
 import {supervisorApi} from '../src/index.js';
 p.districts=['CVSE19','CVSE20'];sync();
 for(const t of teams) db.prepare(`INSERT INTO stores(team_id,store_id,name,master_version,noted_version,route_version,location_version,visit_version,updated_at,visited,noted)
- VALUES(?,'1','demo','a','a','a','a','a','now',1,'employee')`).run(t.teamId);
+ VALUES(?,'1','demo','a','a','a','a','a','now',?,'employee')`).run(t.teamId,t.teamId==='stable0'?0:1);
 const env={SESSION_SECRET:crypto.randomUUID(),ENABLE_ADMIN_MUTATIONS:'1',DB:{
  prepare(sql){
   const stmt=db.prepare(sql);
@@ -42,20 +42,28 @@ assert.equal((await call('login',{code:'wrong'})).ok,false);
 const {token}=await call('login',{code});
 const {stores}=await call('stores',{token});
 assert.equal(new Set(stores.map(r=>r.id)).size,2);
-assert.ok(stores.every(r=>r.employeeVisited&&!r.visited&&!r.noted));
+assert.deepEqual(stores.map(r=>[r.employeeVisited,r.visited,r.noted]),[[false,false,''],[true,false,'']]);
 const identity={token,teamId:'stable0',storeId:'1',baseVersion:'0'};
 assert.equal((await call('route',{...identity,value:'8',baseVersion:'a'})).ok,true);
 assert.equal((await call('location',{...identity,lat:13.7,lng:100.5,baseVersion:'a'})).ok,true);
 assert.equal(db.prepare("SELECT route FROM stores WHERE team_id='stable0'").get().route,'8');
 assert.equal(db.prepare("SELECT lat FROM stores WHERE team_id='stable0'").get().lat,13.7);
 assert.equal(db.prepare("SELECT route FROM stores WHERE team_id='stable1'").get().route,'');
+const employeeBeforeVisit=db.prepare("SELECT visited,last_visited_date,visit_version,noted FROM stores WHERE team_id='stable0'").get();
+assert.equal(employeeBeforeVisit.visited,0);
 for(let i=0;i<2;i++)assert.equal((await call('visits',identity,'user','same-retry')).ok,true);
 assert.equal(db.prepare("SELECT visit_version FROM supervisor_store_state WHERE team_id='stable0'").get().visit_version,1);
 assert.equal((await call('noted',{...identity,noted:'sup'})).ok,true);
 assert.equal((await call('noted',{...identity,noted:'stale'})).ok,false);
 assert.equal((await call('visits',{...identity,teamId:'other'})).ok,false);
 assert.deepEqual((await call('stores',{token})).stores.map(r=>[r.visited,r.noted]),[[true,'sup'],[false,'']]);
-assert.equal(db.prepare("SELECT count(*) n FROM stores WHERE noted='employee' AND visited=1").get().n,2);
+// A Sup visit while the source employee is unvisited must leave the
+// employee's flag, date, version and report intact.
+assert.deepEqual(db.prepare("SELECT visited,last_visited_date,visit_version,noted FROM stores WHERE team_id='stable0'").get(),
+  employeeBeforeVisit);
+assert.deepEqual((await call('stores',{token})).stores.map(r=>[r.employeeVisited,r.visited]),[[false,true],[true,false]]);
+assert.equal(db.prepare("SELECT count(*) n FROM stores WHERE noted='employee' AND visited=1").get().n,1);
+console.log('Employee and supervisor visit isolation PASS');
 env.VISIT_EXPIRY_MODE='ON';env.VISIT_EXPIRY_TEAM='ALL';env.VISIT_EXPIRY_DAYS='4';
 db.exec("UPDATE supervisor_store_state SET last_visited_date='2000-01-01'");
 assert.equal((await call('stores',{token})).stores[0].visited,false);

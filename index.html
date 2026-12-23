@@ -4631,6 +4631,28 @@
     return writeHistoryArray(window, arr);
   }
 
+  // Display only: employee and supervisor visit flags/dates are distinct.
+  function isSupStore_(place){return /^sup@/.test(CURRENT_SHEET) && !!place.district;}
+  function supStoreMetaHtml_(place){
+    if(!isSupStore_(place))return '';
+    var route=String(place.route||'').trim();
+    return '<div class="sup-store-meta"><strong>'+escapeHtml(place.district)+'</strong>' +
+      (route?'<span>Route '+escapeHtml(route)+'</span>':'<span>ไม่ระบุ Route</span>')+'</div>';
+  }
+  function supVisitStatusHtml_(place){
+    if(!isSupStore_(place))return '';
+    function cell(label,role,visited,date){
+      return '<div class="sup-visit-cell" data-visit-role="'+role+'">' +
+        '<div class="sup-visit-role">'+label+'</div>' +
+        '<div class="sup-visit-badge'+(visited?' is-visited':'')+'"><span class="sup-visit-dot" aria-hidden="true"></span>'+
+          (visited?'ไปแล้ว':'ยังไม่ไป')+'</div>' +
+        '<div class="sup-visit-date">ล่าสุด '+escapeHtml(formatLastVisited(date))+'</div></div>';
+    }
+    return '<div class="sup-visit-grid" aria-label="สถานะการเข้าร้าน">' +
+      cell('พนักงาน','employee',place.employeeVisited,place.employeeLastVisitedDate) +
+      cell('Sup','supervisor',place.visited,place.lastVisitedDate)+'</div>';
+  }
+
   var gpsListDeferred_ = false;
   function renderList(){
     gpsListDeferred_ = false;
@@ -4673,14 +4695,15 @@
 
       var rowHtml =
         '<div class="item" data-id="' + escapeHtml(p.id) + '" data-app-sheet="' + escapeHtml(String(CURRENT_SHEET||'')) + '" data-app-account="' + escapeHtml(String(p.account||'')) + '" data-app-number="' + escapeHtml(String(p.number||'')) +  '">' +
+          supStoreMetaHtml_(p) +
           '<div class="cvs-store-app-heading"><div class="name">[' + escapeHtml(p.sourceId||p.id) + '] ' + escapeHtml(p.name) + '</div>' +
             '<div class="cvs-store-app-buttons">' +
               '<button class="cvs-store-app-button" data-act="ghostshift" type="button" title="GhostShift" aria-label="เปิด GhostShift"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="m8 6 2-3h4l2 3"/><circle cx="12" cy="13" r="4"/></svg></button>' +
               '<button class="cvs-store-app-button" data-act="keeper" type="button" title="Keeper" aria-label="เปิด Keeper"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="3" width="15" height="15" rx="3"/><path d="M3 7v12a2 2 0 0 0 2 2h12M7 15l4-4 3 3 3-3 4 4"/><circle cx="11" cy="7" r="1"/></svg></button>' +
             '</div></div>' +
-          (p.district?'<div class="sub"><strong>'+escapeHtml(p.district)+'</strong> · พนักงาน '+(p.employeeVisited?'ไปแล้ว':'ยังไม่ไป')+' · Sup '+(p.visited?'ไปแล้ว':'ยังไม่ไป')+'</div>':'') +
+          supVisitStatusHtml_(p) +
           '<div class="sub">' + locText + '</div>' +
-          '<div class="sub">🗓️ ไปล่าสุด: ' + escapeHtml(lastText) + '</div>' +
+          (!isSupStore_(p)?'<div class="sub">🗓️ ไปล่าสุด: ' + escapeHtml(lastText) + '</div>':'') +
           '<div class="actions">' +
             '<button class="a-btn a-nav" data-act="nav" type="button">นำทาง</button>' +
             '<button class="a-btn a-report" data-act="report" type="button">Report</button>' +
@@ -4886,12 +4909,13 @@
 
       var popup =
         '<div class="map-popup-body" data-id="' + escapeHtml(p.id) + '" data-app-sheet="' + escapeHtml(String(CURRENT_SHEET||'')) + '" data-app-account="' + escapeHtml(String(p.account||'')) + '" data-app-number="' + escapeHtml(String(p.number||'')) +  '">' +
-        (p.district?'<div class="sub"><strong>'+escapeHtml(p.district)+'</strong> · พนักงาน '+(p.employeeVisited?'ไปแล้ว':'ยังไม่ไป')+' · Sup '+(p.visited?'ไปแล้ว':'ยังไม่ไป')+'</div>':'') +
+        supStoreMetaHtml_(p) +
           '<div class="map-store-title"><span class="map-store-name">' + escapeHtml(p.name) + '</span>' +
           '<button class="map-copy-store" type="button" data-id="' + escapeHtml(p.id) + '" aria-label="คัดลอกข้อมูลร้าน" title="คัดลอกข้อมูลร้าน">⧉</button>' +
         '</div>' +
-        '<div style="font-size:12px;color:#3b6760;margin-top:4px;">🗓️ ไปล่าสุด: ' + escapeHtml(lastTextMap) + '</div>' +
-        (p.visited ? '<div class="'+(visitWarning?'visit-warning-label':'')+'" style="font-size:12px;color:#64748b;margin-top:4px;font-weight:900;">'+(visitWarning?(markerState.overdue?'รอรีเซ็ต':'ใกล้ครบกำหนด'):'ไปแล้ว')+'</div>' : '') +
+        supVisitStatusHtml_(p) +
+        (!isSupStore_(p)?'<div style="font-size:12px;color:#3b6760;margin-top:4px;">🗓️ ไปล่าสุด: ' + escapeHtml(lastTextMap) + '</div>':'') +
+        (p.visited && (!isSupStore_(p) || visitWarning) ? '<div class="'+(visitWarning?'visit-warning-label':'')+'" style="font-size:12px;color:#64748b;margin-top:4px;font-weight:900;">'+(visitWarning?(markerState.overdue?'รอรีเซ็ต':'ใกล้ครบกำหนด'):'ไปแล้ว')+'</div>' : '') +
         '<div class="map-actions">' + navHtml + reportHtml + doneHtml + '</div>' + editHtml +
         '</div>';
 
@@ -5631,9 +5655,11 @@
     if(!place || place.visited) return;
     var sheetAtCall=CURRENT_SHEET;
 
+    var supMode=/^sup@/.test(sheetAtCall);
+    var displayId=supMode?(place.sourceId||place.number||'-'):place.id;
     var ok = await openModal({
       title:'ยืนยันว่าไปแล้ว',
-      body:'[' + place.id + '] ' + place.name + '\n\nร้านจะซ่อนจากหน้ารายการ และหมุดบนแผนที่จะเปลี่ยนเป็นสีเทา',
+      body:'[' + displayId + '] ' + place.name + (supMode?'\n\nบันทึกเฉพาะสถานะของ Sup ไม่เปลี่ยนสถานะพนักงาน':'') + '\n\nร้านจะซ่อนจากหน้ารายการ และหมุดบนแผนที่จะเปลี่ยนเป็นสีเทา',
       okText:'ยืนยัน',
       cancelText:'ยกเลิก',
       danger:false
