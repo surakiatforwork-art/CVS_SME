@@ -122,6 +122,7 @@ function dispatch_(action, p, requestId) {
     case 'getReportConfig': return getReportConfig_(p.account);
     case 'getReportConfigMeta': return getReportConfigMeta_(p.account);
     case 'getFreshSheetSnapshot': return buildFreshSheetSnapshot_();
+    case 'projectSupVisits': return projectSupVisits_(p);
     case 'getDynamicSheetSnapshot': return buildDynamicSheetSnapshot_();
     case 'saveReportConfigBulk': return saveReportConfigBulk_(p.items || [], requestId, p.baseVersion);
     default: throw new Error('Unknown action: ' + action);
@@ -906,4 +907,35 @@ function buildDynamicSheetSnapshot_() {
   return {complete:true,teamDiscoveryVersion:1,spreadsheetId:ss.getId(),
     visitExpiryBatchVersion:1,fieldReconcileVersion:1,generatedAt:new Date().toISOString(),
     inventory,teams,reportConfigSets,supervisorVersion:1,supervisors};
+}
+
+function projectSupVisits_(p){
+  const book=getSpreadsheet_();
+  if(book.getId()!==p.book || !Array.isArray(p.rows)) throw Error('SUP_VISITS_SCOPE');
+  const lock=LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const sheet=book.getSheetByName('__SUP_VISITS')||book.insertSheet('__SUP_VISITS');
+    const header=["Sup","District","StoreID","BranchCode","Visited","LastVisitedDate","SupervisorID","VisitVersion","UpdatedAt"];
+    const n=sheet.getLastRow();
+    const old=n?sheet.getRange(1,1,n,9).getValues():[];
+    if(n && JSON.stringify(old[0])!==JSON.stringify(header)) throw Error('SUP_VISITS_HEADER');
+    const key=r=>JSON.stringify([r[6],r[1],r[2]].map(String));
+    const versions=new Map(old.slice(1).map(r=>[key(r),Number(r[7])]));
+    const seen=new Set();
+    for(const r of p.rows){
+      if(r.length!==9 || seen.has(key(r)) || versions.get(key(r))>r[7] || r.some(v=>typeof v==='string'&&v.startsWith('='))) throw Error('SUP_VISITS_INVALID');
+      seen.add(key(r));
+    }
+    if([...versions.keys()].some(k=>!seen.has(k))) throw Error('SUP_VISITS_INCOMPLETE');
+    const data=[header,...p.rows];
+    if(JSON.stringify(old)!==JSON.stringify(data)){
+      if(data.length>sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(),data.length-sheet.getMaxRows());
+      const range=sheet.getRange(1,1,data.length,9);
+      range.setNumberFormat('@').setValues(data);
+      sheet.setFrozenRows(1);
+      SpreadsheetApp.flush();
+    }
+    return {ok:true,count:p.rows.length};
+  } finally {lock.releaseLock();}
 }

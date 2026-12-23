@@ -956,6 +956,7 @@ async function runSyncCycle(env, trigger = "scheduled", force = false) {
         throw new Error(inbound?.error || "SHEET_PULL_FAILED");
       }
       if(dynamic(env)) env={...env,...inbound.registryScope};
+      if(dynamic(env)) await syncSupVisits(env).catch(()=>console.warn("SUP_VISITS_SYNC_FAILED"));
       let visitExpiry = null;
       if (["scheduled","manual"].includes(trigger) && ["DRY_RUN","ON"].includes(env.VISIT_EXPIRY_MODE)) {
         try {
@@ -2481,3 +2482,16 @@ function corsHeaders(origin) {
 
 // Exported for synthetic sync regression tests, not exposed as an HTTP route.
 export { reconcileReportConfigConflicts };
+
+async function syncSupVisits(env) {
+  const db=env.DB;
+  const policy=expiryPolicy(env);
+  if(policy?.mode==='ON' && policy.teamIds?.length){
+    await db.prepare("UPDATE supervisor_store_state SET visited=0,visit_version=visit_version+1,updated_at=? WHERE visited=1 AND team_id IN (SELECT value FROM json_each(?)) AND date(last_visited_date,'+'||?||' days')<=? AND EXISTS (SELECT 1 FROM supervisor_teams t JOIN supervisors p ON p.id=t.supervisor_id WHERE p.active=1 AND t.supervisor_id=supervisor_store_state.supervisor_id AND t.team_id=supervisor_store_state.team_id)")
+      .bind(new Date().toISOString(),JSON.stringify(policy.teamIds),policy.days,bangkokCalendarDate()).run();
+  }
+  const {results}=await db.prepare("SELECT p.name,u.team_id,u.store_id,s.number,u.visited,u.last_visited_date,u.supervisor_id,u.visit_version,u.updated_at FROM supervisor_store_state u JOIN supervisors p ON p.id=u.supervisor_id JOIN stores s ON s.team_id=u.team_id AND s.store_id=u.store_id WHERE u.visit_version>0 ORDER BY u.supervisor_id,u.team_id,u.store_id").all();
+  const rows=results.map(r=>[r.name,r.team_id,r.store_id,r.number,r.visited,r.last_visited_date||'',r.supervisor_id,r.visit_version,r.updated_at]);
+  const result=await bridgeCall(env,'projectSupVisits',{book:env.TEAM_SPREADSHEET_ID,rows},crypto.randomUUID());
+  if(!result?.ok||result.count!==rows.length) throw Error('SUP_VISITS_SYNC_FAILED');
+}
