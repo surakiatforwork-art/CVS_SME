@@ -20,7 +20,7 @@ const fixture='<!doctype html><html lang="th" data-cvs-view="main"><head><meta c
  'if(!localStorage.getItem(ROUTE_FILTER_SETTINGS_KEY))localStorage.setItem(ROUTE_FILTER_SETTINGS_KEY,JSON.stringify({S1:"3",S2:["2","4"]})); renderRouteFilter_(); renderTopStats(); $('+"'routeFilter'"+').addEventListener("change",()=>{changes++;renderTopStats();});'+
  'window.layout=()=>{document.body.classList.add("map-open"); document.getElementById("pageMap").classList.add("active"); document.getElementById("pageList").classList.remove("active"); document.documentElement.style.setProperty("--hdrH",document.querySelector("header").offsetHeight+"px");document.documentElement.style.setProperty("--tabsH",document.querySelector(".bottom-tabs").offsetHeight+"px");};layout();'+
  'window.state=()=>({applied:selectedRouteValues_(),draft:ROUTE_FILTER_DRAFT,changes,all:routeSummaryPlaces_().map(p=>p.id),list:filteredPlaces(false).map(p=>p.id),map:filteredPlaces(true).map(p=>p.id),saved:JSON.parse(localStorage.getItem(ROUTE_FILTER_SETTINGS_KEY))});'+
- 'window.switchSheet=s=>{closeRouteDrop_();closeSortDrop_();supDistricts=[];CURRENT_SHEET=s;ROUTE_FILTER_SHEET="";renderSortList_();renderRouteFilter_();};'+
+ 'window.switchSheet=s=>{closeRouteDrop_();closeSortDrop_();supDistricts=[];CURRENT_SHEET=s;restoreHeaderChoice_();ROUTE_FILTER_SHEET="";renderSortList_();renderRouteFilter_();};'+
  'window.addEventListener("keydown",e=>{if(e.key==="Escape"){if(sortDropIsOpen_())closeSortDrop_();else if(routeDropIsOpen_())closeRouteDrop_();}});'+
  '</script></body></html>';
 const server=createServer((req,res)=>{const path=new URL(req.url,'http://localhost').pathname;
@@ -94,6 +94,16 @@ try{
  await page.locator('#supDistrictApply').click();
  assert.deepEqual((await state()).map,['2','4','12']);
  assert.equal(await page.locator('#sortLabel').textContent(),'2 เขต');
+ await page.evaluate(()=>{switchSheet('S1');setSortMode_('old_new',true);renderSortList_();renderSortList_();});
+ await page.waitForTimeout(100);
+ assert.equal(await page.locator('#sortBtn svg[data-icon="sort"]').count(),1);
+ await page.evaluate(()=>switchSheet('sup@41'));
+ assert.equal(await page.locator('#sortLabel').textContent(),'ทุกเขต');
+ await page.evaluate(()=>switchSheet('S1'));
+ assert.equal(await page.locator('#sortMode').inputValue(),'old_new');
+ await page.evaluate(()=>switchSheet('sup@40'));
+ assert.equal(await page.locator('#sortBtn svg[data-icon="sort"]').count(),0);
+ assert.deepEqual((await state()).map,['2','4','12']);
  await open(); assert.equal(await page.locator('#supZones').isVisible(),false);
  await clickRoute(2);await page.locator('#routeApply').click();
  assert.deepEqual((await state()).map,['2']);assert.deepEqual((await state()).all,['2']);

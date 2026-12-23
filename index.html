@@ -1612,7 +1612,7 @@
     </div>
 
     <div class="sortpick" id="sortPicker">
-      <button id="sortBtn" class="sheetbtn" type="button" aria-expanded="false" aria-controls="sortDrop">↕️ <span id="sortLabel">ค่าเดิม</span> ▾</button>
+      <button id="sortBtn" class="sheetbtn" type="button" aria-expanded="false" aria-controls="sortDrop"><svg id="sortIcon" class="cvs-icon" data-icon="sort" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16m-4-4 4 4 4-4M17 20V4m-4 4 4-4 4 4"/></svg> <span id="sortLabel">ค่าเดิม</span> ▾</button>
       <div id="sortDrop" class="sheetdrop" aria-hidden="true">
         <div id="sortList" class="sheetlist"></div>
         <div id="supDistrictPanel" hidden role="group" aria-labelledby="supDistrictTitle">
@@ -2670,7 +2670,9 @@
         $('repFrame').src='about:blank';
       }
     }
+    var headerChanged=CURRENT_SHEET!==nextSheet;
     CURRENT_SHEET = nextSheet;
+    if(headerChanged)restoreHeaderChoice_();
     $('supLogout').hidden=!isSupSheet_(nextSheet);
     renderSortList_();
     renderRouteList_();
@@ -2752,6 +2754,20 @@
   }
 
   var SUP_DISTRICT_DRAFT=null;
+  function saveHeaderChoice_(){
+    if(!CURRENT_SHEET)return;
+    try{
+      const value=/^sup@/.test(CURRENT_SHEET)?supDistricts:$('sortMode').value;
+      localStorage.setItem('CVS_HEADER_CHOICE_V1:'+CURRENT_SHEET,JSON.stringify(value));
+    }catch(e){}
+  }
+  function restoreHeaderChoice_(){
+    let value;
+    try{value=JSON.parse(localStorage.getItem('CVS_HEADER_CHOICE_V1:'+CURRENT_SHEET));}catch(e){}
+    const sup=/^sup@/.test(CURRENT_SHEET);
+    supDistricts=sup&&Array.isArray(value)?[...new Set(value.filter(v=>typeof v==='string'&&v.trim()))]:[];
+    setSortMode_(!sup&&typeof value==='string'?value:'default',false);
+  }
   function districtValues_(){
     return Array.from(new Set(PLACES.map(p=>String(p.district||'').trim()).filter(Boolean)))
       .sort((a,b)=>a.localeCompare(b,'th',{numeric:true}));
@@ -2761,7 +2777,9 @@
     $('sortList').hidden=sup;
     $('supDistrictPanel').hidden=!sup;
     $('sortDrop').classList.toggle('district-drop',sup);
-    $('sortBtn').firstChild.nodeValue=sup?'🗺️ ':'↕️ ';
+    var icon=$('sortIcon');
+    icon.dataset.icon=sup?'map':'sort';
+    icon.firstElementChild.setAttribute('d',sup?'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15':'M7 4v16m-4-4 4 4 4-4M17 20V4m-4 4 4-4 4 4');
     if(sup){
       $('sortLabel').textContent=supDistricts.length===0?'ทุกเขต':supDistricts.length===1?supDistricts[0]:supDistricts.length+' เขต';
       $('sortBtn').title=supDistricts.join(', ')||'กรองเขต';
@@ -2803,6 +2821,7 @@
   $('supDistrictApply').addEventListener('click',function(){
     if(SUP_DISTRICT_DRAFT===null || !/^sup@/.test(CURRENT_SHEET))return;
     supDistricts=SUP_DISTRICT_DRAFT.slice();
+    saveHeaderChoice_();
     closeSortDrop_();updateSupDistrictLabel_();
     $('routeFilter').dispatchEvent(new Event('change',{bubbles:true}));
     $('sortBtn').focus();
@@ -2844,6 +2863,7 @@
       $('sortLabel').textContent = sortLabelFor_(v);
       renderSortList_();
       if(fire){
+        saveHeaderChoice_();
         sel.dispatchEvent(new Event('change', { bubbles:true }));
       }
       updateFixedHeights();
@@ -3705,6 +3725,11 @@
     var select = $('routeFilter');
     if(!select) return;
     var activeSheet = String(CURRENT_SHEET || '').trim();
+    if(/^sup@/.test(activeSheet) && PLACES.length && supDistricts.length){
+      const available=new Set(districtValues_());
+      supDistricts=supDistricts.filter(d=>available.has(d));
+      updateSupDistrictLabel_();
+    }
     var sameSheet = ROUTE_FILTER_SHEET === activeSheet;
     var requested = sameSheet ? selectedRouteValues_() : savedRouteFilter_(activeSheet);
     var routes = Array.from(new Set(PLACES.map(function(p){return String((p && p.route) || '').trim();}).filter(Boolean)));
