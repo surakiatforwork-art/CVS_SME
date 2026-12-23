@@ -1918,7 +1918,7 @@
 </div>
 
 <script src="Tools/worker-auth.js"></script>
-<script src="Tools/backend-client.js?v=20261217"></script>
+<script src="Tools/backend-client.js?v=20261223-access"></script>
 <script src="Tools/visit-expiry-ui.js"></script>
 <script src="Tools/cvs-store-apps.js"></script>
 <script src="Tools/cvs-ghost-push.js"></script>
@@ -2581,19 +2581,31 @@
   }
 
   var supDistricts = [];
+  var SHEET_LOCKS=Object.create(null);
+  function sheetLocked_(key){return SHEET_LOCKS[key]??isSupSheet_(key);}
+  function accessCall_(key,action,data){
+    return isSupSheet_(key)?BACKEND_CLIENT.supervisorCall(key,action,data):BACKEND_CLIENT.districtCall(key,action,data);
+  }
+  async function ensureSheetAccess_(key){
+    if(!isSupSheet_(key)&&!sheetLocked_(key))return true;
+    if(BACKEND_CLIENT.hasSupervisorDevice(key))return true;
+    if(!sheetLocked_(key)){await accessCall_(key,'login',{code:''});return true;}
+    return unlockSup_(key);
+  }
   function isSupSheet_(key){return /^sup@\d+$/.test(key);}
   function supLock_(){
     localStorage.removeItem(SELECTED_SHEET_KEY);
     location.reload();
   }
   window.addEventListener('storage',function(e){
-    if(isSupSheet_(CURRENT_SHEET) && (!e.key || (e.key.startsWith('cvs.device.') && e.key.endsWith('.'+CURRENT_SHEET) && !e.newValue)))supLock_();
+    if(sheetLocked_(CURRENT_SHEET) && (!e.key || (e.key.startsWith('cvs.device.') && e.key.endsWith('.'+CURRENT_SHEET) && !e.newValue)))supLock_();
   });
   window.addEventListener('sup-locked',function(e){if(e.detail===CURRENT_SHEET)supLock_();});
   function unlockSup_(key){
     const dialog=document.createElement('dialog');
     dialog.style.cssText='border:0;border-radius:20px;width:min(320px,85vw);padding:22px;color:#123d36';
     dialog.innerHTML='<form><strong></strong><p><input class="store-edit-input" type="password" autocomplete="current-password" required placeholder="รหัส Supervisor"></p><div role="status"></div><div class="store-edit-actions"><button class="store-edit-btn" type="button">ยกเลิก</button><button class="store-edit-btn store-edit-save">เข้าสู่ระบบ</button></div></form>';
+    dialog.querySelector('input').placeholder=isSupSheet_(key)?'รหัส Supervisor':'รหัสประจำเขต';
     dialog.querySelector('strong').textContent=sheetLabelFor_(key);
     document.body.appendChild(dialog);
     return new Promise(function(resolve){
@@ -2603,7 +2615,7 @@
         e.preventDefault();
         const input=dialog.querySelector('input'),submit=e.submitter||dialog.querySelector('button:last-child');
         submit.disabled=true;
-        try{await BACKEND_CLIENT.supervisorCall(key,'login',{code:input.value});dialog.close('ok');}
+        try{await accessCall_(key,'login',{code:input.value});dialog.close('ok');}
         catch(err){dialog.querySelector('[role=status]').textContent=err.status===429?'ลองใหม่ภายหลัง':'เข้าใช้งานไม่ได้ กรุณาตรวจสอบรหัสและการเชื่อมต่อ';input.select();}
         finally{submit.disabled=false;}
       };
@@ -2632,7 +2644,7 @@
       var active = (name === String(CURRENT_SHEET));
       html +=
         '<button class="sheetitem' + (active ? ' active' : '') + '" type="button" data-sheet="' + escapeHtml(name) + '">' +
-          '<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + (isSupSheet_(name)?'🔒 ':'') + escapeHtml(sheetLabelFor_(name)) + '</span>' +
+          '<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + (sheetLocked_(name)?'🔒 ':'') + escapeHtml(sheetLabelFor_(name)) + '</span>' +
           (active ? '<span>✓</span>' : '<span style="opacity:.65"> </span>') +
         '</button>';
     }
@@ -2673,7 +2685,8 @@
     var headerChanged=CURRENT_SHEET!==nextSheet;
     CURRENT_SHEET = nextSheet;
     if(headerChanged)restoreHeaderChoice_();
-    $('supLogout').hidden=!isSupSheet_(nextSheet);
+    $('supLogout').hidden=!sheetLocked_(nextSheet);
+    $('supLogout').textContent=isSupSheet_(nextSheet)?'ออกจากระบบ Sup บนอุปกรณ์นี้':'ออกจากเขตนี้บนอุปกรณ์นี้';
     renderSortList_();
     renderRouteList_();
     if(persist){
@@ -2694,8 +2707,8 @@
 
   $('supLogout').addEventListener('click',async function(){
     const key=CURRENT_SHEET;
-    if(!isSupSheet_(key))return;
-    try{await BACKEND_CLIENT.supervisorCall(key,'logout');supLock_();}
+    if(!sheetLocked_(key))return;
+    try{await accessCall_(key,'logout');supLock_();}
     catch(e){showToast('ออกจากระบบไม่ได้ กรุณาตรวจสอบอินเทอร์เน็ต');}
   });
   $('sheetSearch').addEventListener('input', renderSheetList_);
@@ -2712,9 +2725,7 @@
 
     closeSheetDrop_();
     if(routeEditSaving||locationEditSaving){showToast('กรุณารอให้บันทึกข้อมูลเสร็จ');return;}
-    if(isSupSheet_(name) && !BACKEND_CLIENT.hasSupervisorDevice(name)){
-      if(!await unlockSup_(name))return;
-    }
+    try{if(!await ensureSheetAccess_(name))return;}catch(e){showToast('โหลดสิทธิ์ไม่ได้ กรุณาลองใหม่');return;}
     PENDING.clear();
     setSelectedSheet_(name, true);
     loadPlaces({ force:true });
@@ -5026,7 +5037,7 @@
   }
 
   function cacheWrite_(payload, sheetName){
-    if(/^sup@/.test(sheetName||CURRENT_SHEET))return null;
+    if(/^sup@/.test(sheetName||CURRENT_SHEET)||typeof sheetLocked_==='function'&&sheetLocked_(sheetName||CURRENT_SHEET))return null;
     var key = cacheKey_(sheetName);
     try{
       var json=JSON.stringify(payload);
@@ -5040,7 +5051,7 @@
   }
 
   function cacheRead_(sheetName){
-    if(/^sup@/.test(sheetName||CURRENT_SHEET))return null;
+    if(/^sup@/.test(sheetName||CURRENT_SHEET)||typeof sheetLocked_==='function'&&sheetLocked_(sheetName||CURRENT_SHEET))return null;
     try{
       var raw = localStorage.getItem(cacheKey_(sheetName));
       if(!raw) return null;
@@ -6143,16 +6154,22 @@
       var res = await apiGetSheets();
       if(res && res.ok && Array.isArray(res.sheets) && res.sheets.length){
         SHEETS = res.sheets.slice();
+        SHEET_LOCKS=Object.assign(Object.create(null),res.locks||{});
+        SHEETS.filter(sheetLocked_).forEach(k=>cacheRemove_(k));
         SHEET_LABELS = Object.assign(Object.create(null),res.labels || {});
         var def = res.defaultSheet ? String(res.defaultSheet) : '';
         var saved = '';
         try{ saved = localStorage.getItem(SELECTED_SHEET_KEY) || ''; }catch(e){ saved = ''; }
 
         var pick = '';
-        if(saved && SHEETS.indexOf(saved) !== -1 && (!isSupSheet_(saved)||BACKEND_CLIENT.hasSupervisorDevice(saved))) pick = saved;
+        if(saved && SHEETS.indexOf(saved) !== -1 && (!sheetLocked_(saved)||BACKEND_CLIENT.hasSupervisorDevice(saved))) pick = saved;
         else if(def && SHEETS.indexOf(def) !== -1) pick = def;
         else pick = SHEETS[0];
 
+        if(sheetLocked_(pick)&&!BACKEND_CLIENT.hasSupervisorDevice(pick)){
+          pick=SHEETS.find(k=>!sheetLocked_(k)||BACKEND_CLIENT.hasSupervisorDevice(k))||pick;
+        }
+        if(!await ensureSheetAccess_(pick)){renderSheetList_();openSheetDrop_();return;}
         setSelectedSheet_(pick, true);
         return;
       }
@@ -6168,6 +6185,7 @@
   renderSortList_();
   renderRouteList_();
   bootSheets_().then(function(){
+    if(!CURRENT_SHEET)return;
     loadPlaces({ force:true });
     syncAllOutboxes_(false);
   });

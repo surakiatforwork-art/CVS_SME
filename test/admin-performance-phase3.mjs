@@ -15,6 +15,7 @@ const seed=(account)=>[
 ];
 let db=new Map(['7-ELEVEN','CJ MORE','LAWSON'].map(a=>[a,{ok:true,account:a,version:'v-'+a,items:seed(a)}]));
 db.set('LAWSON',{ok:true,account:'LAWSON',version:'v-LAWSON',items:[{account:'LAWSON',kind:'promotion',id:'last',sort:1,active:true,data:{label:'Last promo'}}]});
+let accessLocked=false;
 const receipts=new Map(),puts=[],gets=[];let version=0,hold=null,release=null,loseReply=false,failRead=false,conflict=false,failLoad=false;
 const browser=await chromium.launch({headless:true});
 const page=await browser.newPage({viewport:{width:390,height:844}});
@@ -23,6 +24,11 @@ const fill=(r,body,status=200)=>r.fulfill({status,contentType:'application/json'
 await page.route('**/*',async r=>{
  const req=r.request(),url=new URL(req.url());
  if(url.origin!==origin)return r.abort();
+ if(url.pathname==='/mock/v1/access'){
+   const {action,key,code}=req.postDataJSON();
+   if(action==='password'){assert.equal(key,'T1');assert.equal(code,'fixture-code');accessLocked=true;}
+   return fill(r,{ok:true,items:[{id:'T1',name:'District 1',locked:accessLocked,configured:accessLocked},{id:'sup@40',name:'Sup',locked:true,configured:true}]});
+ }
  if(url.pathname==='/Tools/worker-auth.js')return r.fulfill({contentType:'text/javascript',body:'window.PTWorkerAuth={workerUrl:location.origin+"/mock",getAuthorization:()=>Promise.resolve("Fixture"),clearSession:()=>{}}'});
  if(url.pathname==='/mock/internal/sync-history')return fill(r,{ok:true,runs:[],conflicts:[]});
  const m=url.pathname.match(/^\/mock\/v1\/report-config\/(.+)$/);
@@ -65,6 +71,13 @@ const draft=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('PT_REPORT_ADM
 const cache=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('PT_REPORT_CONFIG_CACHE_V1')||'{}'));
 try{
  await page.goto(origin+'/Tools/ReportAdmin.html');await ready();
+ await page.click('#accessPanel summary');
+ await page.waitForFunction(()=>document.querySelector('#accessTarget').options.length===2);
+ await page.fill('#accessCode','fixture-code');await page.fill('#accessConfirm','fixture-code');
+ await page.click('#accessSave');
+ await page.waitForFunction(()=>document.querySelector('#accessStatus').textContent.includes('บันทึกแล้ว'));
+ assert.ok(accessLocked);assert.equal(await page.inputValue('#accessCode'),'');
+ await page.click('#accessPanel summary');
  await page.locator('[data-kind="summary"]').click();
  await page.evaluate(()=>window.oldCard=document.querySelector('.item[data-id="sum2"]'));
  const g=gets.length;

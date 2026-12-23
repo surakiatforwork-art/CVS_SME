@@ -53,6 +53,7 @@ export default {
       }
 
       const auth = await authorize(request, env);
+      if(url.pathname==='/v1/access')return withCors(await accessApi(request,env,auth),request,env);
       if(url.pathname.startsWith('/v1/supervisors') && env.SUPERVISOR_ENABLED==='1' && auth.ok && env.DB && env.SESSION_SECRET){
         return withCors(await supervisorApi(request,env,url.pathname,auth,ctx),request,env);
       }
@@ -106,6 +107,8 @@ export default {
       const route = matchRoute(request.method, url.pathname);
       if (!route) return json({ ok: false, error: "Not found" }, 404);
       await enforceScope(env, route);
+      if(route.teamId && !await districtAllowed(request,env,route.teamId))
+        return withCors(json({ok:false,error:'DISTRICT_LOCKED'},403),request,env);
       if (route.admin && !["admin","service"].includes(String(auth.role || ""))) {
         return withCors(json({ ok:false,error:"ADMIN_REQUIRED" },403), request, env);
       }
@@ -226,11 +229,11 @@ function matchRoute(method, pathname) {
 
 async function getTeams(env) {
   const { results = [] } = await env.DB.prepare(
-    "SELECT team_id,name FROM teams WHERE active=1 ORDER BY team_id"
+    "SELECT team_id,name,access_locked FROM teams WHERE active=1 ORDER BY team_id"
   ).all();
   const allowedTeams = parseAllowlist(env.ALLOWED_TEAMS);
   const teams = results.filter(r => dynamic(env) || !allowedTeams.length || allowedTeams.includes(String(r.team_id)))
-    .map(r => ({ id: r.team_id, name: r.name }));
+    .map(r => ({ id: r.team_id, name: r.name, locked:!!r.access_locked }));
   if (allowedTeams.length) {
     const order = new Map(allowedTeams.map((id,index) => [id,index]));
     teams.sort((a,b) => (order.get(String(a.id)) ?? 9999) - (order.get(String(b.id)) ?? 9999));
@@ -240,7 +243,7 @@ async function getTeams(env) {
     ? configuredDefault
     : (teams[0]?.id || "");
   const supervisors=env.SUPERVISOR_ENABLED==='1' ?
-    (await env.DB.prepare('SELECT id,name FROM supervisors WHERE active=1 ORDER BY name').all()).results : [];
+    (await env.DB.prepare('SELECT id,name,access_locked AS locked FROM supervisors WHERE active=1 ORDER BY name').all()).results : [];
   return json({ ok: true, defaultTeamId, teams, ...(supervisors.length?{supervisors}:{}) });
 }
 
@@ -2151,7 +2154,7 @@ export async function supervisorApi(request,env,path,auth,ctx){
       return reply({ok:false,error:'INVALID_PASSWORD_LENGTH'},400);
     const hash=await supervisorPassword(body.code,crypto.randomUUID(),env.SESSION_SECRET);
     const [result]=await db.batch([
-      db.prepare('UPDATE supervisors SET password_hash=?,auth_version=auth_version+1 WHERE id=? AND active=1').bind(hash,id),
+      db.prepare('UPDATE supervisors SET password_hash=?,access_locked=1,auth_version=auth_version+1 WHERE id=? AND active=1').bind(hash,id),
       db.prepare('DELETE FROM supervisor_sessions WHERE supervisor_id=?').bind(id)
     ]);
     return result.meta.changes===1?reply({ok:true}):denied();
@@ -2159,9 +2162,9 @@ export async function supervisorApi(request,env,path,auth,ctx){
   if(action==='login'){
     const rate=await readLoginRate_(request,env,'sup:'+id+':');
     if(rate.blocked)return reply({ok:false,error:'LOGIN_RATE_LIMITED'},429);
-    const profile=await db.prepare('SELECT password_hash,auth_version FROM supervisors WHERE id=? AND active=1').bind(id).first();
-    if(!profile?.password_hash || typeof body.code!=='string'||body.code.length>128 ||
-       !safeEqual(profile.password_hash,await supervisorPassword(body.code,profile.password_hash.split('.')[0],env.SESSION_SECRET))){
+    const profile=await db.prepare('SELECT password_hash,auth_version,access_locked FROM supervisors WHERE id=? AND active=1').bind(id).first();
+    if(!profile || (profile.access_locked && (!profile.password_hash || typeof body.code!=='string'||body.code.length>128 ||
+       !safeEqual(profile.password_hash,await supervisorPassword(body.code,profile.password_hash.split('.')[0],env.SESSION_SECRET))))){
       await recordFailedLogin_(rate,env);
       return denied();
     }
@@ -2474,7 +2477,7 @@ function corsHeaders(origin) {
   return {
     "access-control-allow-origin":origin,
     "access-control-allow-methods":"GET,POST,PUT,PATCH,DELETE,OPTIONS",
-    "access-control-allow-headers":"authorization,content-type,idempotency-key",
+    "access-control-allow-headers":"authorization,content-type,idempotency-key,x-district-token",
     "access-control-max-age":"600",
     "vary":"Origin",
   };
@@ -2494,4 +2497,61 @@ async function syncSupVisits(env) {
   const rows=results.map(r=>[r.name,r.team_id,r.store_id,r.number,r.visited,r.last_visited_date||'',r.supervisor_id,r.visit_version,r.updated_at]);
   const result=await bridgeCall(env,'projectSupVisits',{book:env.TEAM_SPREADSHEET_ID,rows},crypto.randomUUID());
   if(!result?.ok||result.count!==rows.length) throw Error('SUP_VISITS_SYNC_FAILED');
+}
+
+export async function districtAllowed(request,env,id){
+  const row=await env.DB.prepare('SELECT access_locked,access_version FROM teams WHERE team_id=? AND active=1').bind(id).first();
+  if(!row)return false;
+  if(!row.access_locked)return true;
+  const token=request.headers.get('X-District-Token');
+  if(token?.length!==72)return false;
+  const hash=await hmacBase64Url(env.SESSION_SECRET,'district:'+token);
+  return !!await env.DB.prepare('SELECT 1 FROM district_sessions WHERE team_id=? AND access_version=? AND token_hash=?').bind(id,row.access_version,hash).first();
+}
+
+export async function accessApi(request,env,auth){
+  const db=env.DB, reply=(data,status=200)=>json(data,status,{'cache-control':'private, no-store'});
+  const deny=()=>reply({ok:false,error:'ACCESS_DENIED'},403);
+  if(!auth?.ok||!env.SESSION_SECRET||request.method!=='POST')return deny();
+  const {action,key,code,token}=await parseJsonBody(request);
+  const admin=auth.role==='admin'&&env.ENABLE_ADMIN_MUTATIONS==='1';
+  if(action==='list'&&admin){
+    const sql="SELECT team_id AS id,name,access_locked AS locked,access_hash IS NOT NULL AS configured FROM teams WHERE active=1 UNION ALL SELECT 'sup@'||id,name,access_locked,password_hash IS NOT NULL FROM supervisors WHERE active=1 ORDER BY name";
+    return reply({ok:true,items:(await db.prepare(sql).all()).results});
+  }
+  if(typeof key!=='string'||!key)return deny();
+  const sup=/^sup@\d+$/.test(key),id=sup?key.slice(4):key;
+  const [table,pk,field,version,sessions,owner]=sup?
+    ['supervisors','id','password_hash','auth_version','supervisor_sessions','supervisor_id']:
+    ['teams','team_id','access_hash','access_version','district_sessions','team_id'];
+  const row=await db.prepare('SELECT access_locked AS locked,'+field+' AS digest,'+version+' AS rev FROM '+table+' WHERE '+pk+'=? AND active=1').bind(id).first();
+  if(!row)return deny();
+  if(!sup&&action==='logout'){
+    if(typeof token==='string')await db.prepare('DELETE FROM district_sessions WHERE team_id=? AND token_hash=?').bind(id,await hmacBase64Url(env.SESSION_SECRET,'district:'+token)).run();
+    return reply({ok:true});
+  }
+  if(!sup&&action==='login'){
+    const rate=await readLoginRate_(request,env,'district:'+id+':');
+    if(rate.blocked)return reply({ok:false,error:'LOGIN_RATE_LIMITED'},429);
+    if(!row.locked||!row.digest||typeof code!=='string'||code.length>128||!safeEqual(row.digest,await supervisorPassword(code,row.digest.split('.')[0],env.SESSION_SECRET))){
+      await recordFailedLogin_(rate,env);return deny();
+    }
+    const ticket=crypto.randomUUID()+crypto.randomUUID();
+    await db.prepare('INSERT INTO district_sessions VALUES(?,?,?)').bind(await hmacBase64Url(env.SESSION_SECRET,'district:'+ticket),id,row.rev).run();
+    await clearLoginRate_(rate,env);
+    return reply({ok:true,token:ticket});
+  }
+  if(!admin||!['password','enable','disable','revoke'].includes(action))return deny();
+  let digest=row.digest;
+  if(action==='password'){
+    if(typeof code!=='string'||code.trim().length<6||code.length>128)return reply({ok:false,error:'INVALID_PASSWORD_LENGTH'},400);
+    digest=await supervisorPassword(code,crypto.randomUUID(),env.SESSION_SECRET);
+  }
+  const locked=action==='revoke'?row.locked:action==='disable'?0:1;
+  if(locked&&!digest&&action!=='revoke')return deny();
+  const [result]=await db.batch([
+    db.prepare('UPDATE '+table+' SET '+field+'=?,access_locked=?,'+version+'='+version+'+1 WHERE '+pk+'=? AND active=1 AND '+version+'=?').bind(digest,locked,id,row.rev),
+    db.prepare('DELETE FROM '+sessions+' WHERE '+owner+'=? AND '+version+'<=?').bind(id,row.rev)
+  ]);
+  return result.meta.changes===1?reply({ok:true}):deny();
 }

@@ -16,14 +16,17 @@
 <main class="shell">
   <h1>ตั้งค่ารายงาน</h1><p class="hint">รายการนี้เป็น config กลางของแต่ละ account</p>
   <section class="card"><label>Account<select id="account"><option>7-ELEVEN</option><option>CJ MORE</option><option>LAWSON</option><option>MINI BIG C</option><option>VILLA MARKET</option><option>LOTUS'S GO FRESH</option><option>JIFFY</option><option>TOPS DAILY</option></select></label><div class="actions" style="margin-top:10px"><button class="soft" id="update">อัปเดท</button><button class="soft" id="sync">Sync</button><button class="danger" id="discardDraft" hidden type="button">ล้าง Draft ในเครื่อง</button></div><div class="status" id="status">กำลังโหลด...</div></section>
-  <details class="card" id="supAdmin"><summary>จัดการรหัส Supervisor</summary>
-    <form id="supAdminForm">
-      <label>Supervisor<select id="supAccount" required></select></label>
-      <label>รหัสใหม่อย่างน้อย 6 ตัว<input id="supPassword" type="password" minlength="6" maxlength="128" autocomplete="new-password" required></label>
-      <label>ยืนยันรหัส<input id="supConfirm" type="password" autocomplete="new-password" required></label>
-      <p class="hint">การตั้งรหัสใหม่จะออกจากระบบทุกอุปกรณ์ของ Supervisor คนนี้</p>
-      <button type="submit">บันทึกรหัส</button><div role="status" id="supResult"></div>
-    </form>
+
+  <details class="card" id="accessPanel"><summary style="cursor:pointer"><strong>จัดการสิทธิ์เขตและ Sup</strong></summary>
+    <fieldset id="accessFields" style="border:0;padding:12px 0;min-width:0;display:flex;gap:10px;flex-wrap:wrap">
+      <select id="accessTarget" aria-label="เลือกเขตหรือ Sup" style="width:100%"></select>
+      <div role="status" id="accessStatus" style="width:100%"></div>
+      <input type="password" id="accessCode" autocomplete="new-password" maxlength="128" placeholder="รหัสใหม่อย่างน้อย 6 ตัวอักษร" aria-label="รหัสใหม่" style="width:100%">
+      <input type="password" id="accessConfirm" autocomplete="new-password" maxlength="128" placeholder="ยืนยันรหัสใหม่" aria-label="ยืนยันรหัสใหม่" style="width:100%">
+      <button type="button" id="accessSave">ตั้ง / เปลี่ยนรหัส</button>
+      <button type="button" id="accessToggle" disabled>เปิดการล็อก</button>
+      <button type="button" id="accessRevoke" disabled>ออกจากระบบทุกเครื่อง</button>
+    </fieldset>
   </details>
   <section class="card" id="syncHistoryCard"><strong>ประวัติ Sync</strong><p class="hint" style="margin:8px 0">ข้อมูลย้อนหลังและรายการที่ต้องตรวจสอบ</p><div id="syncHistory" class="status" aria-live="polite">กด Sync เพื่อดูผลล่าสุด</div></section>
   <section class="card"><div class="tabs"><button class="active" data-kind="sku">สินค้า</button><button data-kind="summary">หัวข้อสรุป</button><button data-kind="promotion">สื่อโปรโมชั่น</button></div><div class="row" style="margin-top:14px"><strong class="grow" id="listTitle">สินค้า</strong></div><div id="list"></div></section>
@@ -33,41 +36,8 @@
 <div class="modal" id="modal"><form class="sheet" id="form"><div class="row"><h2 class="grow" id="formTitle">เพิ่มรายการ</h2><button type="button" class="soft" id="close">ปิด</button></div><div class="grid"><label class="wide">ชื่อรายการ<input id="label" required maxlength="160"></label><label id="familyWrap">ประเภท<select id="family"><option value="SME">SME</option><option value="DEN">DEN</option></select></label><label id="categoryWrap">หมวดในฟอร์ม<select id="category" required><option value="" disabled selected>เลือกหมวดหมู่</option><option value="📍สินค้าโฟม SMOOTHE">📍สินค้าโฟม SMOOTHE</option><option value="📍สินค้าครีม SMOOTHE">📍สินค้าครีม SMOOTHE</option><option value="📍สินค้ายาสีฟัน DENTISTE">📍สินค้ายาสีฟัน DENTISTE</option><option value="📍สินค้าแปรงสีฟัน DENTISTE">📍สินค้าแปรงสีฟัน DENTISTE</option></select></label><label id="formSortWrap">ลำดับใน popup<input id="formSort" type="number" min="0" value="10"></label><label id="sortWrap">ลำดับในรายงาน<input id="sort" type="number" min="0" value="10"></label><label id="barcodeWrap">Barcode (7-ELEVEN)<input id="barcode" inputmode="numeric" maxlength="20" placeholder="รหัสสินค้า"></label><label id="pkWrap">PK ขั้นต่ำ (7-ELEVEN)<input id="pk" type="number" inputmode="numeric" min="1" max="9999" step="1" placeholder="3"></label><label id="flagWrap">ค่าเริ่มต้น<select id="defaultFlag"><option value="">ว่าง</option><option value="focus">⭐</option><option value="skip">❌</option></select></label></div><div class="actions" style="margin-top:16px"><button class="grow" type="submit">บันทึก</button><button type="button" class="danger" id="remove">ลบรายการ</button></div></form></div>
 <div class="loadingOverlay" id="loadingOverlay" role="status" aria-live="polite" aria-label="กำลังโหลดข้อมูลรายการ"><main class="loadingPage"><div class="loadingHeader"><div><div class="skeleton skeletonTitle"></div><div class="skeleton skeletonHint"></div></div><div class="loadingTitle"><span class="loadingSpinner"></span><span id="loadingHint">กำลังโหลด...</span></div></div><section class="loadingCard"><div class="skeleton skeletonSelect"></div><div class="skeletonActions"><div class="skeleton skeletonButton"></div><div class="skeleton skeletonButton"></div></div></section><section class="loadingCard"><div class="skeletonTabs"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div><div class="skeletonList"><div class="skeletonRow"><div class="skeleton skeletonBadge"></div><div class="skeleton skeletonText"></div></div><div class="skeletonRow"><div class="skeleton skeletonBadge"></div><div class="skeleton skeletonText short"></div></div><div class="skeletonRow"><div class="skeleton skeletonBadge"></div><div class="skeleton skeletonText"></div></div><div class="skeletonRow"><div class="skeleton skeletonBadge"></div><div class="skeleton skeletonText short"></div></div><div class="skeletonRow"><div class="skeleton skeletonBadge"></div><div class="skeleton skeletonText"></div></div></div></section><div class="skeleton skeletonFab"></div></main></div>
 <script src="worker-auth.js"></script>
-<script src="backend-client.js"></script>
-<script>
-(function(){
-  const byId=id=>document.getElementById(id);
-  const select=byId('supAccount'),status=byId('supResult');
-  async function admin(path,body){
-    const headers={Authorization:await PTWorkerAuth.getAuthorization('admin'),'Content-Type':'application/json'};
-    const res=await fetch(PTWorkerAuth.workerUrl+'/v1/supervisors'+path,{headers,method:body?'POST':'GET',body:body&&JSON.stringify(body)});
-    if(!res.ok)throw Error('ไม่สามารถทำรายการได้ กรุณาตรวจสอบสิทธิ์และสถานะระบบ Sup');
-    return res.json();
-  }
-  byId('supAdmin').ontoggle=async function(){
-    if(!this.open)return;
-    select.replaceChildren();
-    try{
-      const data=await admin('');
-      for(const p of data.supervisors)select.add(new Option(p.name,p.id));
-      status.textContent=select.length?'':'ยังไม่มีแท็บ Sup ที่พร้อมใช้งาน';
-    }catch(e){status.textContent=e.message;}
-  };
-  byId('supAdminForm').onsubmit=async function(e){
-    e.preventDefault();
-    const code=byId('supPassword').value;
-    if(code!==byId('supConfirm').value){status.textContent='รหัสไม่ตรงกัน';return;}
-    const submit=this.querySelector('button');
-    submit.disabled=true;
-    try{
-      await admin('/'+select.value+'/password',{code});
-      status.textContent='เปลี่ยนรหัสแล้ว กรุณาเข้าสู่ระบบใหม่';
-      byId('supPassword').value=byId('supConfirm').value='';
-    }catch(err){status.textContent=err.message;}
-    finally{submit.disabled=false;}
-  };
-})();
-</script>
+<script src="backend-client.js?v=20261223-access"></script>
+
 <script src="admin-visit-sync.js"></script>
 <script src="order-pk.js"></script>
 <script>
@@ -86,6 +56,41 @@
   try{drafts=JSON.parse(localStorage.getItem(STORE)||'{}')||{};}catch(e){}
   let loading=false,loadedAccount='',loadSequence=0,renderCache=null;
   const clone=value=>JSON.parse(JSON.stringify(value));
+    const panel=$('accessPanel'),target=$('accessTarget'),pass=$('accessCode'),accessStatus=$('accessStatus');
+  panel.hidden=!ADMIN_CLIENT;
+  let accessItems=[];
+  function showAccess(){
+    const item=accessItems[target.selectedIndex];
+    pass.value=$('accessConfirm').value='';
+    accessStatus.textContent=item?(item.locked?'ล็อกอยู่':item.configured?'ปิดการล็อก':'ยังไม่ได้ตั้งรหัส'):'ไม่มีรายการ';
+    $('accessToggle').textContent=item?.locked?'ปิดการล็อก':'เปิดการล็อก';
+    $('accessToggle').disabled=!item||(!item.configured&&!item.locked);
+    $('accessRevoke').disabled=!item?.locked;
+  }
+  async function accessUpdate(action){
+    const item=accessItems[target.selectedIndex];
+    if(action!=='list'&&!item)return;
+    if(action==='password'&&pass.value!==$('accessConfirm').value){accessStatus.textContent='รหัสไม่ตรงกัน';return;}
+    if(action==='password'&&pass.value.trim().length<6){accessStatus.textContent='ตั้งรหัสอย่างน้อย 6 ตัวอักษร';return;}
+    if(action!=='list'&&!confirm(item.name+' — '+({password:'ตั้งรหัสใหม่และเปิดล็อก',disable:'เปิดให้เข้าได้โดยไม่ใช้รหัส',enable:'เปิดการล็อก',revoke:'ออกจากระบบทุกเครื่อง'})[action]+' ยืนยันหรือไม่?'))return;
+    $('accessFields').disabled=true;
+    try{
+      if(action!=='list')await ADMIN_CLIENT.access({key:item.id,action,code:action==='password'?pass.value:undefined});
+      pass.value=$('accessConfirm').value='';
+      const result=await ADMIN_CLIENT.access({action:'list'});
+      accessItems=result.items;
+      target.replaceChildren(...accessItems.map(x=>new Option(x.name,x.id)));
+      if(accessItems.some(x=>x.id===item?.id))target.value=item.id;
+      showAccess();
+      if(action!=='list')accessStatus.textContent='บันทึกแล้ว · '+accessStatus.textContent;
+    }catch(e){accessStatus.textContent='ตรวจสอบสิทธิ์ Admin และโหลดรายการใหม่';}
+    finally{$('accessFields').disabled=false;}
+  }
+  panel.ontoggle=()=>{if(panel.open)accessUpdate('list');else pass.value=$('accessConfirm').value='';};
+  target.onchange=showAccess;
+  $('accessSave').onclick=()=>accessUpdate('password');
+  $('accessToggle').onclick=()=>accessUpdate(accessItems[target.selectedIndex]?.locked?'disable':'enable');
+  $('accessRevoke').onclick=()=>accessUpdate('revoke');
   function frozenDraft(){return USE_WORKER && !!drafts[account()]?.requestId}
   function canEdit(){return !loading&&!syncing&&!frozenDraft()&&loadedAccount===account()}
   function controls(){

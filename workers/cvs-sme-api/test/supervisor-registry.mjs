@@ -95,3 +95,28 @@ assert.equal(browserData.size,0);
 assert.equal((await call('stores',{token})).ok,false);
 assert.equal((await call('login',{code})).ok,false);
 console.log('Supervisor auth, combined districts and revocation PASS');
+
+import {accessApi,districtAllowed} from '../src/index.js';
+async function access(action,data={},role='admin'){
+ const req=new Request('https://example.invalid/v1/access',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({action,key:'stable0',...data})});
+ return (await accessApi(req,env,{ok:true,role})).json();
+}
+const allowed=(ticket='',id='stable0')=>districtAllowed(new Request('https://example.invalid',{headers:{'X-District-Token':ticket}}),env,id);
+assert.ok(await allowed());
+assert.equal((await access('password',{code},'user')).ok,false);
+assert.ok((await access('password',{code})).ok);
+assert.equal(await allowed(),false);
+assert.equal((await access('login',{code:'wrong'},'user')).ok,false);
+const first=(await access('login',{code},'user')).token;
+assert.ok(await allowed(first));
+await access('password',{key:'stable1',code});
+assert.equal(await allowed(first,'stable1'),false);
+await access('revoke');
+assert.equal(await allowed(first),false);
+const second=(await access('login',{code})).token;
+await access('password',{code:crypto.randomUUID()});
+assert.equal(await allowed(second),false);
+await access('disable');assert.ok(await allowed());
+await access('enable');assert.equal(await allowed(),false);
+assert.equal((await access('list',{},'user')).ok,false);
+console.log('District access PASS');

@@ -39,6 +39,10 @@
         throw new Error('Worker authentication is unavailable');
       }
       var headers = Object.assign({ Accept:'application/json', Authorization:authorization }, init.headers || {});
+      var teamMatch=path.match(/^\/v1\/teams\/([^/]+)\//);
+      var district=teamMatch&&decodeURIComponent(teamMatch[1]);
+      var ticket=district&&typeof localStorage!=='undefined'&&localStorage.getItem(deviceKey(district));
+      if(ticket)headers['X-District-Token']=ticket;
       var response = await fetch(workerUrl + path, Object.assign({}, init, { headers:headers }));
       var body;
       try { body = await response.json(); }
@@ -51,6 +55,10 @@
       if(!response.ok || !body || body.ok === false) {
         var error = new Error((body && (body.message || body.error)) || ('Worker HTTP ' + response.status));
         error.code = body && body.error;
+        if(district && error.code==='DISTRICT_LOCKED' && localStorage.getItem(deviceKey(district))===(ticket||null)){
+          localStorage.removeItem(deviceKey(district));
+          root.dispatchEvent(new CustomEvent('sup-locked',{detail:district}));
+        }
         error.status = response.status;
         error.response = body;
         throw error;
@@ -72,9 +80,10 @@
 
     async function workerTeams(){
       var result = await request('/v1/teams', { method:'GET' });
-      (result.supervisors||[]).forEach(function(s){result.teams.push({id:'sup@'+s.id,name:s.name});});
+      (result.supervisors||[]).forEach(function(s){result.teams.push({id:'sup@'+s.id,name:s.name,locked:s.locked!==0});});
       return {
         ok:true,
+        locks:Object.fromEntries(result.teams.map(t=>[t.id,!!t.locked])),
         defaultSheet:result.defaultTeamId || '',
         labels:Object.fromEntries((result.teams || []).map(function(t){ return [t.id,t.name || t.id]; })),
         sheets:(result.teams || []).map(function(team){ return team.id; })
@@ -172,6 +181,14 @@
         });
       },
       syncHistory:function(){ return request('/internal/sync-history',{method:'GET'}); },
+      access:function(data){return workerMutation('/v1/access','POST',data);},
+      districtCall:async function(key,action,data){
+        const storage=deviceKey(key);
+        const result=await workerMutation('/v1/access','POST',{key,action,code:data?.code,token:action==='logout'?localStorage.getItem(storage):undefined});
+        if(action==='login')localStorage.setItem(storage,result.token);
+        if(action==='logout')localStorage.removeItem(storage);
+        return result;
+      },
       supervisorCall:supervisorCall,
       hasSupervisorDevice:function(sheet){return !!localStorage.getItem(deviceKey(sheet));},
       mode:function(){ return workerReady() ? 'worker' : 'apps-script'; },
