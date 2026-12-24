@@ -1530,7 +1530,7 @@
       .icon-btn{ width:32px; min-width:32px; }
     }
   </style>
-  <link rel="stylesheet" href="Tools/cvs-appearance.css">
+  <link rel="stylesheet" href="Tools/cvs-appearance.css?v=list-visited-1">
 <link rel="stylesheet" href="Tools/cvs-store-apps.css">
 </head>
 
@@ -4700,9 +4700,10 @@
       return;
     }
 
+    $('listComplete')?.remove();
     if(META.total > 0 && META.remaining === 0){
-      renderList._previous=null;
-      $('list').innerHTML =
+      var notice=document.createElement('div');
+      notice.id='listComplete'; notice.innerHTML =
         '<div class="center">' +
           '<div style="font-size:18px;font-weight:1000;color:#064e46">ครบแล้ว 🎉</div>' +
           '<div style="margin-top:6px;font-weight:900">visited ครบทุกที่</div>' +
@@ -4710,11 +4711,11 @@
             '<button id="btnResetInside" class="btn-solid" style="min-height:44px;border-radius:14px;padding:10px 14px;" type="button">เริ่มใหม่ (ล้าง visited)</button>' +
           '</div>' +
         '</div>';
-      $('btnResetInside').onclick = onResetAll;
-      return;
+      $('list').before(notice); $('btnResetInside').onclick = onResetAll;
+
     }
 
-    var items = filteredPlaces();
+    var items = filteredPlaces(true);
     if(items.length === 0){
       renderList._previous=null;
       $('list').innerHTML = '<div class="center">ไม่พบรายการ (ลองล้างคำค้นหา หรือกดรีเฟรช)</div>';
@@ -4730,7 +4731,7 @@
       var lastText = formatLastVisited(p.lastVisitedDate);
 
       var rowHtml =
-        '<div class="item" data-id="' + escapeHtml(p.id) + '" data-app-sheet="' + escapeHtml(String(CURRENT_SHEET||'')) + '" data-app-account="' + escapeHtml(String(p.account||'')) + '" data-app-number="' + escapeHtml(String(p.number||'')) +  '">' +
+        '<div class="item' + (p.visited?' is-visited':'') + '" data-id="' + escapeHtml(p.id) + '" data-app-sheet="' + escapeHtml(String(CURRENT_SHEET||'')) + '" data-app-account="' + escapeHtml(String(p.account||'')) + '" data-app-number="' + escapeHtml(String(p.number||'')) +  '">' +
           supStoreMetaHtml_(p) +
           '<div class="cvs-store-app-heading"><div class="name">[' + escapeHtml(p.sourceId||p.id) + '] ' + escapeHtml(p.name) + '</div>' +
             '<div class="cvs-store-app-buttons">' +
@@ -4743,7 +4744,7 @@
           '<div class="actions">' +
             '<button class="a-btn a-nav" data-act="nav" type="button">นำทาง</button>' +
             '<button class="a-btn a-report" data-act="report" type="button">Report</button>' +
-            '<button class="a-btn a-done" data-act="done" type="button"><b>ไปแล้ว</b></button>' +
+            '<button class="a-btn a-done" data-act="done" type="button"' + (p.visited?' disabled':'') + '><b>ไปแล้ว</b></button>' +
           '</div>' +
         '</div>';
       rows.push({id:String(p.id),html:rowHtml});
@@ -5727,7 +5728,7 @@
     if(act === 'ghostshift' || act === 'keeper'){ ev.preventDefault(); ev.stopPropagation(); storeApps_.launchFromNode(act,item,place); return; }
     if(act === 'nav'){ navigateToPlace_(place); return; }
     if(act === 'report'){ openReport(place); return; }
-    if(act === 'done'){ confirmAndMarkVisited(place); return; }
+    if(act === 'done'){ if(!place.visited)confirmAndMarkVisited(place); return; }
   }, true);
 
   document.addEventListener('click', function(ev){

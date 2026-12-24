@@ -625,8 +625,16 @@ button[disabled]{cursor:not-allowed}
 }
 
 
-/* Marker popup: distinguish the enabled visit action from its surface.
-   Disabled/visited and list actions keep their existing presentation. */
+[data-cvs-view="main"] #list .item.is-visited{
+ background:var(--cvs-input);
+ background:color-mix(in srgb,var(--cvs-accent) 14%,var(--cvs-surface, var(--cvs-input)));
+ border-inline-start:4px solid var(--cvs-accent);
+}
+[data-cvs-view="main"] #list .a-done:disabled{
+ background:var(--cvs-input);color:var(--cvs-muted);cursor:not-allowed;opacity:.7;
+}
+/* Marker popup: distinguish the enabled visit action from its surface. Shared with list rows. */
+[data-cvs-view="main"] #list .a-done:not(:disabled),
 [data-cvs-view="main"] .cvs-store-popup .map-actions .map-link.map-done:not(:disabled):not(.disabled){
  background:var(--cvs-accent);color:var(--cvs-on-accent);border-color:transparent;
 }

@@ -22,7 +22,7 @@ try{
  await page.goto('http://localhost:8491/');
  await page.addScriptTag({content:originalUI+'\nwindow.originalState=CVSVisitExpiryUI.markerState;\n'+ui+'\n'+appearance});
  await page.addScriptTag({content:
- 'var PLACES=[],CURRENT_SHEET="TEST-A",META={total:0,remaining:0},map=null,currentLatLng=null,activeWebRoute=null,lastRealtimeRenderAt=0,gpsMarkerAnimation=null,currentMarker=null,headerCalls=0,mapCalls=0,routeCalls=0,resetCalls=0,sortCalls=0;function $(id){return document.getElementById(id)}function renderHeader(){headerCalls++}function filteredPlaces(){sortCalls++;return PLACES.filter(p=>!p.visited)}function hasLatLng_(p){return p.lat!=null&&p.lng!=null}function formatLastVisited(s){return s||"-"}function escapeHtml(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}function onResetAll(){resetCalls++}function haversineKm(a,b){return Math.abs(a.lat-b.lat)*111}function setCurrentLocation(lat,lng){currentLatLng={lat,lng}}function updateActiveWebRoute_(){routeCalls++}function renderMap(){mapCalls++}function initMap(){}function updateFixedHeights(){}function refreshAfterAdminExpiry_(){}function hideStoreNamePeek_(){}var storeApps_={cancel(){}};\n'+list+before+gps+setPage});
+ 'var PLACES=[],CURRENT_SHEET="TEST-A",META={total:0,remaining:0},map=null,currentLatLng=null,activeWebRoute=null,lastRealtimeRenderAt=0,gpsMarkerAnimation=null,currentMarker=null,headerCalls=0,mapCalls=0,routeCalls=0,resetCalls=0,sortCalls=0;function $(id){return document.getElementById(id)}function renderHeader(){headerCalls++}function filteredPlaces(include){sortCalls++;return PLACES.filter(p=>include||!p.visited)}function hasLatLng_(p){return p.lat!=null&&p.lng!=null}function formatLastVisited(s){return s||"-"}function escapeHtml(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}function onResetAll(){resetCalls++}function haversineKm(a,b){return Math.abs(a.lat-b.lat)*111}function setCurrentLocation(lat,lng){currentLatLng={lat,lng}}function updateActiveWebRoute_(){routeCalls++}function renderMap(){mapCalls++}function initMap(){}function updateFixedHeights(){}function refreshAfterAdminExpiry_(){}function hideStoreNamePeek_(){}var storeApps_={cancel(){}};\n'+list+before+gps+setPage});
  const result=await page.evaluate(async()=>{
   const ok=(v,m)=>{if(!v)throw Error(m);};
   const eq=(a,b,m)=>ok(JSON.stringify(a)===JSON.stringify(b),m);
@@ -34,8 +34,8 @@ try{
   PLACES=Array.from({length:191},(_,i)=>mk(i+1));load();renderList();await tick();
   let originals=rows();let ref=refs();
   renderList();await tick();eq(rows(),originals,'unchanged markup');ok(ref.get('1')===refs().get('1'),'no-op identity');
-  PLACES[0].visited=true;load();renderList();await tick();ok(!refs().has('1')&&ref.get('2')===refs().get('2'),'visit removes only row');
-  PLACES[0].visited=false;load();renderList();await tick();ok(ref.get('2')===refs().get('2')&&refs().has('1'),'rollback adds row');
+  PLACES[0].visited=true;load();renderList();await tick();ok(refs().get('1').matches('.is-visited')&&refs().get('1').querySelector('.a-done').disabled&&ref.get('2')===refs().get('2'),'visit retains disabled row');
+  PLACES[0].visited=false;load();renderList();await tick();ok(ref.get('2')===refs().get('2')&&!refs().get('1').querySelector('.a-done').disabled,'rollback enables row');
   PLACES[2].name='เปลี่ยนชื่อ';PLACES[2].lat=null;PLACES[2].lastVisitedDate='2026-12-01';renderList();await tick();
   ok(ref.get('3')!==refs().get('3')&&ref.get('2')===refs().get('2'),'changed row replaced only');
   PLACES.reverse();renderList();await tick();ok(ref.get('2')===refs().get('2'),'reorder keeps unchanged node');
@@ -50,7 +50,7 @@ try{
   localStorage.removeItem('PT_CVS_LIST_RENDER_V2');
   PLACES.push({...PLACES[0]});load();renderList();await tick();ok($('list').children.length===192,'duplicate IDs safe original render');
   PLACES.pop();load();renderList();await tick();
-  PLACES.forEach(p=>p.visited=true);load();renderList();await tick();$('btnResetInside').click();ok(resetCalls===1,'completed reset button');
+  PLACES.forEach(p=>p.visited=true);load();renderList();await tick();ok($('list').querySelectorAll('.is-visited .a-done:disabled').length===191,'all visited rows visible');$('btnResetInside').click();ok(resetCalls===1,'completed reset button');
   PLACES=[];load();renderList();await tick();ok($('list').children.length===1,'empty');
   // GPS nearest: only hidden-list work is deferred; GPS/map/navigation run unchanged.
   PLACES=[mk(1),mk(2)];load();map={invalidateSize(){}};activeWebRoute={};renderList();await tick();
