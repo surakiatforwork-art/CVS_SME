@@ -30,6 +30,17 @@ const env={SESSION_SECRET:crypto.randomUUID(),ENABLE_ADMIN_MUTATIONS:'1',DB:{
   return {bind:(...args)=>({first:()=>stmt.get(...args),all:()=>({results:stmt.all(...args)}),run:()=>({meta:stmt.run(...args)})})};
  },batch:queries=>queries.map(q=>q.run())
 }};
+
+import {getStores} from '../src/index.js';
+db.exec("UPDATE stores SET last_visited_date='2026-12-23' WHERE team_id='stable0'");
+const visitEvent=db.prepare("INSERT INTO audit_events(event_type,origin,team_id,store_id,payload_json,created_at) VALUES(?,'worker_api',?,'1',?,?)");
+for(const [kind,team,day,hour] of [['visit','stable0','23','04'],['visit','stable0','23','05'],['noted','stable0','23','06'],['visit','stable1','23','07'],['visit','stable0','22','08']]){
+ visitEvent.run(kind,team,JSON.stringify({lastVisitedDate:'2026-12-'+day}),'2026-12-23T'+hour+':00:00Z');
+}
+const readVisits=await (await getStores(env,'stable0')).json();
+assert.equal(readVisits.stores[0].lastVisitedAt,'2026-12-23T05:00:00Z');
+db.exec("UPDATE stores SET last_visited_date='' WHERE team_id='stable0'");
+console.log('Visit time selection PASS');
 async function call(action,body,role='user',requestId=crypto.randomUUID()){
  const path='/v1/supervisors/40/'+action;
  const req=new Request('https://example.invalid'+path,{method:'POST',body:JSON.stringify(body),headers:{'content-type':'application/json','Idempotency-Key':requestId}});

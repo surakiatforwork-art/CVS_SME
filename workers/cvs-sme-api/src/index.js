@@ -247,7 +247,7 @@ async function getTeams(env) {
   return json({ ok: true, defaultTeamId, teams, ...(supervisors.length?{supervisors}:{}) });
 }
 
-async function getStores(env, teamId) {
+export async function getStores(env, teamId) {
   const team = await env.DB.prepare(
     "SELECT team_id,name FROM teams WHERE team_id=? AND active=1"
   ).bind(teamId).first();
@@ -256,11 +256,18 @@ async function getStores(env, teamId) {
   const { results = [] } = await env.DB.prepare(
     `SELECT store_id,name,lat,lng,maps_url,account,number,account_name,
             noted,route,visited,last_visited_date,noted_version,route_version,
-            location_version,visit_version,updated_at
+            location_version,visit_version,updated_at,v.visit_time
        FROM stores
+       LEFT JOIN (
+         SELECT store_id AS visit_store, json_extract(payload_json,'$.lastVisitedDate') AS visit_day,
+                MAX(created_at) AS visit_time
+         FROM audit_events
+         WHERE team_id=? AND event_type='visit' AND json_valid(payload_json)
+         GROUP BY store_id,visit_day
+       ) v ON v.visit_store=stores.store_id AND v.visit_day=stores.last_visited_date
       WHERE team_id=? AND source_active=1
       ORDER BY CAST(store_id AS INTEGER), store_id`
-  ).bind(teamId).all();
+  ).bind(teamId,teamId).all();
 
   let visited = 0;
   let revision = "";
@@ -284,6 +291,7 @@ async function getStores(env, teamId) {
       locationVersion: row.location_version,
       visited: Number(row.visited) === 1,
       lastVisitedDate: row.last_visited_date || "",
+      lastVisitedAt: row.visit_time || null,
       visitVersion: row.visit_version,
       ...(cycle?.mode==="ON" && cycle.teamIds.includes(teamId) ? {visitExpiryDays:cycle.days} : {}),
     };

@@ -45,6 +45,9 @@ try{
    const original=PLACES;
    try{
      PLACES=['2026-12-12','', '2026-12-23','01/12/2026','invalid'].map((lastVisitedDate,i)=>({id:String(i+1),route:'3',visited:i===2,lastVisitedDate}));
+     PLACES[2].account='7-ELEVEN';PLACES[2].lastVisitedAt='2026-12-23T05:00:00Z';
+     PLACES.push({id:'99',route:'3',visited:true,account:'MINI BIG C',lastVisitedDate:'2026-12-23',lastVisitedAt:'2026-12-23T06:00:00Z'},
+       {id:'8',route:'3',visited:true,account:'7-ELEVEN',lastVisitedDate:'2026-12-23',lastVisitedAt:'2026-12-23T05:30:00Z'});
      PLACES.push({id:'6',route:'4',visited:true,lastVisitedDate:'2026-12-24'});
      return ['last_new','old_new','default'].map(mode=>{
        setSortMode_(mode,false);
@@ -52,7 +55,7 @@ try{
      });
    }finally{PLACES=original;setSortMode_('default',false);}
  });
- assert.deepEqual(sorted,[['3','1','4','2','5'],['2','5','4','1','3'],['1','2','3','4','5']]);checks++;
+ assert.deepEqual(sorted,[['99','8','3','1','4','2','5'],['2','5','4','1','3','8','99'],['1','2','3','4','5','99','8']]);checks++;
  await open(); await clickRoute(5); await clickRoute(6);
  assert.deepEqual((await state()).applied,['3']);assert.equal((await state()).changes,0);assert.deepEqual((await state()).draft,['3','5','6']);
  await page.locator('#routeApply').click();

@@ -3723,7 +3723,13 @@
           return mode === 'last_new' ? -ascending : ascending;
         }
 
-        // tie-break: stable-ish by id
+        // Within a day, use the visit event, never the last store edit.
+        if(isFinite(ka)){
+          var ta=Date.parse(a.lastVisitedAt||'')||0;
+          var tb=Date.parse(b.lastVisitedAt||'')||0;
+          if(ta!==tb)return mode==='last_new'?tb-ta:ta-tb;
+        }
+        // Equal or unavailable visit times: deterministic fallback by id.
         var ida = a && a.id ? String(a.id) : '';
         var idb = b && b.id ? String(b.id) : '';
         return ida.localeCompare(idb, 'th');
@@ -5178,11 +5184,11 @@
 
   function applyVisitOutboxToResult_(result, sheetName){
     if(!result || !Array.isArray(result.places)) return result;
-    var pending = new Set(readVisitOutbox_().filter(function(item){ return item.sheetName === String(sheetName || ''); }).map(function(item){ return item.id; }));
+    var pending = new Map(readVisitOutbox_().filter(function(item){ return item.sheetName === String(sheetName || ''); }).map(function(item){ return [item.id,item.createdAt]; }));
     if(!pending.size) return result;
     var today = todayYmdLocal_();
     var places = result.places.map(function(place){
-      return pending.has(String(place.id)) ? Object.assign({}, place, { visited:true, lastVisitedDate:today }) : place;
+      return pending.has(String(place.id)) ? Object.assign({}, place, { visited:true, lastVisitedDate:today, lastVisitedAt:new Date(pending.get(String(place.id))).toJSON() }) : place;
     });
     var visited = places.filter(function(place){ return !!place.visited; }).length;
     return Object.assign({}, result, { places:places, visited:visited, remaining:Math.max(0, Number(result.total || places.length) - visited) });
@@ -5615,6 +5621,7 @@
 
     place.visited = true;
     place.lastVisitedDate = todayYmdLocal_();
+    place.lastVisitedAt = new Date().toISOString();
 
     META.visited = Math.min(META.total, (META.visited || 0) + 1);
     META.remaining = Math.max(0, META.total - META.visited);
@@ -5638,7 +5645,7 @@
 
     META = { total: snap.meta.total, visited: snap.meta.visited, remaining: snap.meta.remaining, rev: snap.meta.rev };
     var current = PLACES.find(function(x){ return String(x.id) === id; });
-    if(current) Object.assign(current, snap.place);
+    if(current) Object.assign(current, {lastVisitedAt:null}, snap.place);
     else {
       var ins = Math.min(snap.idx, PLACES.length);
       PLACES.splice(ins, 0, snap.place);
