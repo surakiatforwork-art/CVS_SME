@@ -3717,10 +3717,11 @@
         var ka = lastVisitedKey_(a ? a.lastVisitedDate : '');
         var kb = lastVisitedKey_(b ? b.lastVisitedDate : '');
 
-        // last_new: newest first => kb - ka
-        // old_new: oldest first => ka - kb
-        var diff = (mode === 'last_new') ? (kb - ka) : (ka - kb);
-        if(diff !== 0 && isFinite(diff)) return diff;
+        // Missing dates use -Infinity. Compare directly so they stay grouped.
+        if(ka !== kb){
+          var ascending = ka < kb ? -1 : 1;
+          return mode === 'last_new' ? -ascending : ascending;
+        }
 
         // tie-break: stable-ish by id
         var ida = a && a.id ? String(a.id) : '';

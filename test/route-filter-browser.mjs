@@ -16,6 +16,7 @@ const fixture='<!doctype html><html lang="th" data-cvs-view="main"><head><meta c
  section('  function escapeHtml(s){','  function getTodayYMD(){')+
  section('  function openSortDrop_(){','  function cacheKey_(')+
  section('  function selectedRouteValues_(){','  var map = null;')+
+ section('  function lastVisitedKey_(v){','  function showToast(msg){')+
  section('  function filteredPlaces(includeVisited){','  function renderHeader(){')+
  'if(!localStorage.getItem(ROUTE_FILTER_SETTINGS_KEY))localStorage.setItem(ROUTE_FILTER_SETTINGS_KEY,JSON.stringify({S1:"3",S2:["2","4"]})); renderRouteFilter_(); renderTopStats(); $('+"'routeFilter'"+').addEventListener("change",()=>{changes++;renderTopStats();});'+
  'window.layout=()=>{document.body.classList.add("map-open"); document.getElementById("pageMap").classList.add("active"); document.getElementById("pageList").classList.remove("active"); document.documentElement.style.setProperty("--hdrH",document.querySelector("header").offsetHeight+"px");document.documentElement.style.setProperty("--tabsH",document.querySelector(".bottom-tabs").offsetHeight+"px");};layout();'+
@@ -40,6 +41,18 @@ try{
  const clickRoute=async n=>page.locator('#routeList input[value="'+n+'"]').click();
  const open=()=>page.locator('#routeBtn').click();
  assert.deepEqual((await state()).applied,['3']);
+ const sorted=await page.evaluate(()=>{
+   const original=PLACES;
+   try{
+     PLACES=['2026-12-12','', '2026-12-23','01/12/2026','invalid'].map((lastVisitedDate,i)=>({id:String(i+1),route:'3',visited:i===2,lastVisitedDate}));
+     PLACES.push({id:'6',route:'4',visited:true,lastVisitedDate:'2026-12-24'});
+     return ['last_new','old_new','default'].map(mode=>{
+       setSortMode_(mode,false);
+       return filteredPlaces(true).map(p=>p.id);
+     });
+   }finally{PLACES=original;setSortMode_('default',false);}
+ });
+ assert.deepEqual(sorted,[['3','1','4','2','5'],['2','5','4','1','3'],['1','2','3','4','5']]);checks++;
  await open(); await clickRoute(5); await clickRoute(6);
  assert.deepEqual((await state()).applied,['3']);assert.equal((await state()).changes,0);assert.deepEqual((await state()).draft,['3','5','6']);
  await page.locator('#routeApply').click();
