@@ -205,14 +205,14 @@ try{
  const reopen=async()=>{assert.equal(await isOpen(),false);await page.evaluate(()=>openReport(A));await page.waitForFunction(()=>REPORT_PREFILL_ACKED&&!$('repRefresh').disabled);};
  await reopen();
  let state=await page.evaluate(()=>({c:ghostCommits,n:ghostNavigations,b:ghostClipboard}));
- assert.equal(state.c.length,1);assert.equal(state.c[0].visit,false);assert.equal(state.n.length,1);assert.equal(state.b.length,1);const q=new URL(state.n[0].split("#")[0]).searchParams;assert.equal(state.b[0],expected+"\n\n"+q.get("lat")+","+q.get("lng"));
+ assert.equal(state.c.length,1);assert.equal(state.c[0].visit,false);assert.equal(state.n.length,1);assert.equal(state.b.length,1);const q=new URL(state.n[0].split("#")[0]).searchParams;assert.equal(state.b[0],expected);assert.ok(q.get("lat") && q.get("lng"));
  assert.equal(new URL(state.n[0].split('#')[0]).searchParams.get('text'),expected);
  assert.equal(state.c[0].payload.reportText,expected);
  await page.evaluate(()=>{SETTINGS.saveAndVisit=true;});
  await f.locator('#note').fill('x'.repeat(7000));await f.locator('#btnCopyOnly').click();
  await page.waitForFunction(()=>ghostNavigations.length===2);
  state=await page.evaluate(()=>({c:ghostCommits,n:ghostNavigations,b:ghostClipboard}));
- assert.equal(state.c.length,2);assert.equal(state.c[1].visit,true);const q2=new URL(state.n[1].split("#")[0]).searchParams;assert.equal(state.b[1],state.c[1].payload.reportText+"\n\n"+q2.get("lat")+","+q2.get("lng"));
+ assert.equal(state.c.length,2);assert.equal(state.c[1].visit,true);const q2=new URL(state.n[1].split("#")[0]).searchParams;assert.equal(state.b[1],state.c[1].payload.reportText);assert.ok(q2.get("lat") && q2.get("lng"));
  assert.equal(new URL(state.n[1].split('#')[0]).searchParams.has('text'),false);
  await reopen();
  await page.evaluate(()=>{ghostCopyFail=true;});

@@ -4,12 +4,12 @@ const r={placeId:'7',sheetName:'T1',account:'7-ELEVEN',branchCode:'00497',branch
 const p={id:'7',account:'7-ELEVEN',number:'497',account_name:r.branchName,lat:13.85,lng:100.4};
 for(const source of ['phantom-cvs','sme-cvs']){
  const plan=api.prepare(source,r,p,true),u=new URL(plan.url.split('#')[0]);
- assert.equal(plan.clipboardText,r.reportText+"\n\n13.85,100.4");assert.equal(plan.fallback,false);assert.ok(plan.url.endsWith('#Intent;scheme=ghostpush;package=com.phantom.ghostpush;end'));
+ assert.equal(plan.clipboardText,r.reportText);assert.equal(plan.fallback,false);assert.ok(plan.url.endsWith('#Intent;scheme=ghostpush;package=com.phantom.ghostpush;end'));
  for(const [key,value] of Object.entries({v:'1',source,text:r.reportText,lat:'13.85',lng:'100.4',account:r.account,branchCode:'00497',shopName:r.branchName,date:r.reportDateISO}))assert.equal(u.searchParams.get(key),value,key);
  const overhead=api.prepare(source,{...r,reportText:'x'},p,true).url.length-1;
  assert.equal(api.prepare(source,{...r,reportText:'x'.repeat(6000-overhead)},p,true).url.length,6000);
  const long=api.prepare(source,{...r,reportText:'x'.repeat(6001-overhead)},p,true);
- assert.equal(long.clipboardText,"x".repeat(6001-overhead)+"\n\n13.85,100.4");assert.equal(long.fallback,true);assert.equal(new URL(long.url.split('#')[0]).searchParams.has('text'),false);
+ assert.equal(long.clipboardText,"x".repeat(6001-overhead));assert.equal(long.fallback,true);assert.equal(new URL(long.url).searchParams.get("lat"),"13.85");assert.equal(new URL(long.url).searchParams.get("lng"),"100.4");assert.equal(new URL(long.url.split('#')[0]).searchParams.has('text'),false);
  assert.ok(api.prepare(source,{...r,branchName:'x'.repeat(7000)},{...p,account_name:'x'.repeat(7000)},true).error);
 }
 assert.ok(api.prepare('phantom-cvs',r,p,false).error);

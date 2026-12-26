@@ -38,7 +38,7 @@
       return 'intent://push?'+params.map(([k,v])=>k+'='+encodeURIComponent(v)).join('&')+'#Intent;scheme=ghostpush;package=com.phantom.ghostpush;end';
     }
     try{
-      const clipboardText=text+"\n\n"+xy.lat+","+xy.lng;
+      const clipboardText=text;
       let result=url(true);
       if(result.length<=limit)return {url:result,fallback:false,clipboardText};
       result=url(false);
